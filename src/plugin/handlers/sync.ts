@@ -24,7 +24,12 @@ const KEY = {
   category: "sb:category",
   label: "sb:label",
   token: "sb:token",
+  screen: "sb:screen",
 };
+const SCREENS_PAGE = "Screens";
+const SCREEN_MIN = { width: 1000, height: 600 };
+const SCREEN_GAP = 200;
+const SCREENS_PER_ROW = 4;
 const COLLECTION = "Storybook tokens";
 const GAP = 48;
 const VARIANT_GAP = 24;
@@ -36,7 +41,14 @@ const SECTION_MAX_WIDTH = 2400;
  * The plugin runs on Figma's main thread: a sync of hundreds of components froze the whole app for minutes.
  * Yielding between components lets Figma draw and take input in between.
  */
-const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+// Yielding after every component made a no-change sync of 751 components take over 10 minutes: a timer in the
+// plugin sandbox can wait far longer than its 0 ms. So it yields only after ~100 ms of work.
+let lastYield = Date.now();
+const breathe = async () => {
+  if (Date.now() - lastYield < 100) return;
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  lastYield = Date.now();
+};
 
 function isModeLimit(err: unknown) {
   return err instanceof Error && /limit|upgrade|plan/i.test(err.message);
@@ -288,6 +300,54 @@ async function relayout(page: PageNode, order: Map<string, number>) {
   }
 }
 
+/**
+ * Present only shows top-level frames, and the components page holds sections. Every full-page variant (a page
+ * template, an app shell) gets a frame with an instance of it on a Screens page, so the file can be presented and
+ * the screens follow each sync. Frames are matched by story and variant; frames the user added are left alone.
+ */
+async function upsertScreens(page: PageNode, order: Map<string, number>): Promise<number> {
+  const rank = (c: ComponentNode) => order.get(ownerTitle(c)) ?? Number.MAX_SAFE_INTEGER;
+  const full = (page.findAllWithCriteria({ types: ["COMPONENT"] }) as ComponentNode[])
+    .filter((c) => c.getPluginData(KEY.storyId) && c.width >= SCREEN_MIN.width && c.height >= SCREEN_MIN.height)
+    .sort((a, b) => rank(a) - rank(b));
+  if (!full.length) return 0;
+
+  const screens = (await syncPage(SCREENS_PAGE, true))!;
+  const frames = new Map(
+    screens.children
+      .filter((n): n is FrameNode => n.type === "FRAME" && n.getPluginData(KEY.screen) !== "")
+      .map((f) => [f.getPluginData(KEY.screen), f]),
+  );
+  const placed: FrameNode[] = [];
+  for (const component of full) {
+    const key = `${component.getPluginData(KEY.storyId)}|${component.getPluginData(KEY.variant)}`;
+    let frame = frames.get(key);
+    if (!frame) {
+      frame = figma.createFrame();
+      frame.setPluginData(KEY.screen, key);
+      frame.clipsContent = true;
+      frame.appendChild(component.createInstance());
+      screens.appendChild(frame);
+    }
+    const set = component.parent?.type === "COMPONENT_SET" ? component.parent : undefined;
+    frame.name = set ? `${set.name} – ${component.name}` : component.name;
+    frame.resize(component.width, component.height);
+    placed.push(frame);
+    await breathe();
+  }
+  const rowWidth = SCREENS_PER_ROW * (Math.max(...placed.map((f) => f.width)) + SCREEN_GAP);
+  gridLayout(placed, SCREEN_GAP, rowWidth).forEach(({ x, y }, i) => {
+    placed[i].x = x;
+    placed[i].y = y;
+  });
+  return placed.length;
+}
+
+/** The Storybook title a variant belongs to: its own, or its component set's. */
+function ownerTitle(component: ComponentNode): string {
+  return component.getPluginData(KEY.title) || (component.parent as BaseNode | null)?.getPluginData?.(KEY.title) || "";
+}
+
 function ownerOf(page: PageNode, title: string): ComponentSetNode | ComponentNode | undefined {
   return page
     .findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })
@@ -295,9 +355,17 @@ function ownerOf(page: PageNode, title: string): ComponentSetNode | ComponentNod
 }
 
 export async function syncStorybook(input: SyncInput, ctx: OpContext) {
+  const started = Date.now();
   const { payload } = input;
   const page = await syncPage(input.page, !input.dryRun);
+  const phases: Record<string, number> = {};
+  let mark = Date.now();
+  const phase = (name: string) => {
+    phases[name] = Math.round((Date.now() - mark) / 100) / 10;
+    mark = Date.now();
+  };
   const plan = planSync(payload, page ? existingVariants(page) : [], input.force);
+  phase("plan");
   const summary = {
     created: plan.create.length,
     updated: plan.update.length,
@@ -308,6 +376,9 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     fallbacks: [] as string[],
     pageId: page?.id,
     dryRun: input.dryRun,
+    screens: 0,
+    seconds: 0,
+    phases: {} as Record<string, number>,
   };
   if (input.dryRun || !page) return summary;
 
@@ -322,6 +393,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     images: imageStore(payload.images),
   };
 
+  phase("tokens");
   const toUpdate = new Map(plan.update.map((u) => [u.variant, u.nodeId]));
   const toCreate = new Set(plan.create.map((c) => c.variant));
 
@@ -366,11 +438,18 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     await breathe();
   }
 
-  await relayout(page, new Map(payload.components.map((c, i) => [c.title, i])));
+  const order = new Map(payload.components.map((c, i) => [c.title, i]));
+  phase("build");
+  await relayout(page, order);
+  phase("layout");
+  summary.screens = await upsertScreens(page, order);
+  phase("screens");
+  summary.phases = phases;
 
   summary.unboundColors = run.unbound;
   summary.unboundRadii = run.unboundRadii;
   summary.fallbacks = [...run.fallbacks];
+  summary.seconds = Math.round((Date.now() - started) / 1000);
   return summary;
 }
 

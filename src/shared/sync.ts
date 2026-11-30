@@ -54,7 +54,7 @@ export const syncOp = {
     force: z.boolean().default(false),
     payload: SyncPayload,
   }),
-  timeoutMs: 600_000,
+  timeoutMs: 1_800_000,
 };
 export type SyncInput = z.infer<typeof syncOp.input>;
 
