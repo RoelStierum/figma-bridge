@@ -561,6 +561,36 @@ export function installHelpers() {
     });
   };
 
+  /**
+   * A frame that draws nothing around one frame of its own size (a form inside a body div) only adds a level to
+   * click through in Figma: the inner frame takes its place, with the outer's position and role in its parent.
+   */
+  const flattenWrappers = (layers: any[]) => {
+    layers.forEach((layer, i) => {
+      if (layer.children && layer.type !== "INSTANCE") flattenWrappers(layer.children);
+      const [inner] = layer.children ?? [];
+      const bare = (l: any) =>
+        !(l.fills ?? []).some((p: any) => p.visible !== false && (p.opacity ?? 1) > 0) &&
+        !(l.strokes ?? []).length &&
+        !(l.effects ?? []).length &&
+        !l.topLeftRadius &&
+        !l.cornerRadius;
+      if (
+        layer.type !== "FRAME" ||
+        layer.children.length !== 1 ||
+        inner.type !== "FRAME" ||
+        !bare(layer) ||
+        (layer.opacity ?? 1) !== 1 ||
+        Math.abs(inner.x ?? 0) > 0.5 ||
+        Math.abs(inner.y ?? 0) > 0.5 ||
+        Math.abs(inner.width - layer.width) > 0.5 ||
+        Math.abs(inner.height - layer.height) > 0.5
+      )
+        return;
+      layers[i] = { ...inner, x: layer.x, y: layer.y, layoutChild: layer.layoutChild };
+    });
+  };
+
   const stripRefs = (layers: any[]) => {
     for (const layer of layers) {
       delete layer.ref;
@@ -821,6 +851,7 @@ export function installHelpers() {
       // before auto layout: an instance is an item of the flex row it sits in
       applyNested(layers, nested);
       applyAutoLayout(layers);
+      flattenWrappers(layers);
       stripRefs(layers);
       // The variant is cropped to what is actually drawn. Stories render inside a full-width, often fixed-height
       // container, so a 320x76 select used to come out as 368x360 of empty canvas. An open popup or a dialog's

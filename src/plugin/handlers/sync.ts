@@ -229,6 +229,19 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   } else if (layers.length) {
     await buildInto(component, layers, build);
   }
+  // nested components show their properties on the component holding them, without digging into its layers
+  if (build.instances) {
+    for (const inst of component.findAllWithCriteria({ types: ["INSTANCE"] })) {
+      let outer = inst.parent;
+      while (outer && outer !== component && outer.type !== "INSTANCE") outer = outer.parent;
+      if (outer !== component) continue;
+      try {
+        inst.isExposedInstance = true;
+      } catch {
+        // a component without properties cannot be exposed
+      }
+    }
+  }
   for (const f of build.fallbacks) run.fallbacks.add(`font ${f}`);
   run.unbound += bindColors(variant, build, run.match, run.variables);
   run.unboundRadii += bindRadii(variant, build, run.matchRadius, run.variables);
