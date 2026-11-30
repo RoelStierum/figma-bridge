@@ -4,6 +4,7 @@ import { z } from "zod";
 import { batchOp, ops, type OpResults } from "../shared/ops.js";
 import { BridgeError } from "../shared/protocol.js";
 import type { Bridge } from "./bridge.js";
+import { syncTool } from "./sync-tool.js";
 
 const json = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -47,15 +48,22 @@ export function registerTools(server: McpServer, bridge: Bridge) {
   );
 
   // widened: a union of every op's schema defeats the SDK's callback inference
-  const tools = { ...ops, batch: batchOp } as Record<
+  const tools = { ...ops, batch: batchOp, sync_storybook: syncTool } as Record<
     string,
-    { description: string; input: z.ZodType; timeoutMs?: number }
+    {
+      description: string;
+      input: z.ZodType;
+      timeoutMs?: number;
+      /** Turns the tool's arguments into the plugin payload, for tools that do server-side work first. */
+      prepare?: (args: never) => Promise<unknown>;
+    }
   >;
-  for (const [name, { description, input, timeoutMs }] of Object.entries(tools)) {
+  for (const [name, { description, input, timeoutMs, prepare }] of Object.entries(tools)) {
     server.registerTool(name, { description, inputSchema: input as z.ZodObject }, async (args, extra) => {
       const token = extra._meta?.progressToken;
       try {
-        const result = await bridge.request(name, args, {
+        const payload = prepare ? await prepare(args as never) : args;
+        const result = await bridge.request(name, payload, {
           timeoutMs,
           onProgress:
             token === undefined

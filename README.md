@@ -26,12 +26,12 @@ figma-bridge talks to the Figma desktop app through a development plugin instead
 - it sees the file live, including unsaved changes
 - it can **write** as well as read
 
-|                              | REST-based MCP servers | figma-bridge  |
-| ---------------------------- | ---------------------- | ------------- |
-| Figma API key                | required               | not needed    |
-| Rate limits                  | per plan               | none          |
-| Write to the file            | mostly read-only       | yes           |
-| Storybook → Figma components | no                     | yes (roadmap) |
+|                              | REST-based MCP servers | figma-bridge |
+| ---------------------------- | ---------------------- | ------------ |
+| Figma API key                | required               | not needed   |
+| Rate limits                  | per plan               | none         |
+| Write to the file            | mostly read-only       | yes          |
+| Storybook → Figma components | no                     | yes          |
 
 ## Install
 
@@ -122,6 +122,7 @@ The agent calls `get_selection`, then `export_node_image`, and looks at the imag
 | `create_variable_collection`, `create_variable`                | Collections with named modes; variables with a value per mode      |
 | `bind_variable`                                                | A variable on a fill/stroke color, radius, spacing, size …         |
 | `batch`                                                        | Many operations in one round trip, with named refs                 |
+| `sync_storybook`                                               | Upsert components from a Storybook export (see below)              |
 
 Colors are hex (`#1E3A8A`, `#1E3A8A80`). New nodes go to the current page, centred in the viewport, unless you pass `parent`, `x` or `y`. In a `batch`, name a result with `ref` and use it later as `@ref`:
 
@@ -140,12 +141,19 @@ Colors are hex (`#1E3A8A`, `#1E3A8A80`). New nodes go to the current page, centr
 
 The free Starter plan allows one mode per variable collection. When a second mode is refused, `create_variable_collection` answers `PLAN_LIMIT` and keeps the collection with its first mode.
 
-**Roadmap**
+## Storybook → Figma
 
-- **M4, Storybook sync:** a Playwright export of any Storybook 8+, converted to Figma layers with `@builder.io/html-to-figma`.
-  - Each component's `select`, `radio` and `boolean` argTypes become variants.
-  - The `theme` global becomes a variable collection with one mode per theme.
-  - Every component stores its story id and a content hash, so a re-sync updates it in place. Instances keep working, and removed stories are reported but never deleted.
+Turn any Storybook 8+ into real Figma components in two steps.
+
+1. **Export.** Run `npm run export` with `STORYBOOK_URL` set (see [Configuration](#configuration)). It renders every story in Playwright, converts the DOM to Figma layers with `@builder.io/html-to-figma`, and writes `exports/figma-export.json`.
+2. **Sync.** Ask your agent: _"sync `exports/figma-export.json` into Figma"_. That calls `sync_storybook` with the file path or a URL. Pass `dryRun` to see what would change first.
+
+The sync does the following:
+
+- **Variants.** Each component becomes a component set. Its `select`, `radio` and `boolean` argTypes become variant properties (`size=small, loading=false`). When that would mean too many variants, it uses one variant per story instead (`Story=Default`).
+- **Themes.** The theme colors become a **Storybook tokens** variable collection with one mode per theme. Fills and strokes that match a token in every theme are bound to it. On the Starter plan, which allows one mode, you get one collection per theme instead.
+- **Re-syncing is safe.** Each component remembers its story id and a content hash. Unchanged stories are skipped, and changed ones are rebuilt in place, so their node ids stay and existing instances keep working. Stories that disappeared are reported as orphaned and never deleted.
+- **Layout.** There is one section per category, with every set labelled. A re-sync only places new sets, so anything you moved by hand stays where it is.
 
 There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 
@@ -156,8 +164,8 @@ There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 | `FIGMA_BRIDGE_PORT`       | `3055`     | WebSocket port. The plugin manifest only allows `3055` |
 | `FIGMA_BRIDGE_TOKEN`      | saved file | A fixed token instead of the one saved after pairing   |
 | `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Registers the `eval` tool                              |
-| `STORYBOOK_URL`           |            | Storybook to export (M4)                               |
-| `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth (M4) |
+| `STORYBOOK_URL`           |            | Storybook to export                                    |
+| `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth      |
 
 The token is saved in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere. When two clients start the server, the first one owns the port and the second one answers `NOT_CONNECTED`.
 
@@ -179,7 +187,7 @@ Both. Every tool is validated with zod. There is no tool that runs arbitrary cod
 The server only listens on `127.0.0.1`. A plugin must be paired with a one-time code before it can do anything. The server generates that code and shows it only inside Figma, so a website you have open can't pair itself.
 
 **How do I turn my Storybook into Figma components?**
-That's milestone 4. Point `STORYBOOK_URL` at any Storybook 8+ and run the sync. Each component's argTypes become Figma variants, its themes become variable modes, and re-syncing updates the components in place.
+Export it with `npm run export` (point `STORYBOOK_URL` at any Storybook 8+), then let your agent call `sync_storybook` on the file. Each component's argTypes become Figma variants, its themes become variable modes, and re-syncing updates the components in place. See [Storybook → Figma](#storybook--figma).
 
 **How is this different from the official Figma MCP?**
 The official Figma MCP needs a paid Dev Mode seat and is rate-limited. figma-bridge is free and unlimited, and it adds three things:

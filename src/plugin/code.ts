@@ -1,5 +1,7 @@
 import { batchOp, ops, resolveRefs, type BatchResult, type OpName } from "../shared/ops.js";
 import { BridgeError, type RequestFrame, type ResponseFrame } from "../shared/protocol.js";
+import { syncOp } from "../shared/sync.js";
+import { syncStorybook } from "./handlers/sync.js";
 import * as components from "./handlers/components.js";
 import { importLayerTree } from "./handlers/layer-tree.js";
 import * as nodes from "./handlers/nodes.js";
@@ -49,6 +51,11 @@ const noProgress: OpContext = { progress: () => {} };
 /** Validates against the op's schema, then runs its handler. */
 async function run(name: string, payload: unknown, ctx: OpContext): Promise<unknown> {
   if (name === "batch") return runBatch(payload, ctx);
+  if (name === "sync_storybook") {
+    const parsed = syncOp.input.safeParse(payload ?? {});
+    if (!parsed.success) throw new BridgeError("INVALID_INPUT", `sync_storybook: ${parsed.error.message}`);
+    return syncStorybook(parsed.data, ctx);
+  }
   if (!(name in ops)) throw new BridgeError("UNKNOWN_OPERATION", `unknown operation ${name}`);
   const op = name as OpName;
   const parsed = ops[op].input.safeParse(payload ?? {});
