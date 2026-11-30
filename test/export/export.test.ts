@@ -7,6 +7,15 @@ import { ExportFile } from "../../src/export/format.js";
 import { exportStorybook, planJobs } from "../../src/export/render.js";
 
 const FIXTURE = join(import.meta.dirname, "../fixtures/storybook");
+
+type TextLayer = { type: string; characters?: string; children?: TextLayer[]; [key: string]: unknown };
+const texts = (layers: unknown[] | undefined, out: TextLayer[] = []): TextLayer[] => {
+  for (const layer of (layers ?? []) as TextLayer[]) {
+    if (layer.type === "TEXT") out.push(layer);
+    texts(layer.children, out);
+  }
+  return out;
+};
 const AUTH = "reviewer:fixture-password";
 const TYPES: Record<string, string> = { ".html": "text/html", ".json": "application/json" };
 
@@ -70,6 +79,7 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(result.tokens.values["--color-error"]).toEqual({ light: "#DC2626", dark: "#F87171" });
     expect(result.tokens.values["--color-info"].light).toMatch(/^#[0-9A-F]{6}$/);
     expect(result.tokens.values["--radius-chip"]).toEqual({ light: "4px", dark: "4px" });
+    expect(result.tokens.values["--radius-control"]).toEqual({ light: "4px", dark: "4px" });
 
     const badge = byTitle["Example/Badge"];
     expect(badge).toMatchObject({ category: "Example", name: "Badge", source: "args", pinned: [] });
@@ -84,9 +94,24 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(errorBadge.colorTuples).toContainEqual(["#DC2626", "#F87171"]);
     expect(new Set(badge.variants.map((v) => v.hash)).size).toBe(4);
     expect(JSON.stringify(errorBadge.layers)).toContain('"characters":"Status"');
-    expect(JSON.stringify(errorBadge.layers)).toContain('"fontFamily":"Arial"');
+    expect(errorBadge.radiusTuples).toContainEqual([4, 4]);
     const [chip] = errorBadge.layers as { width: number; height: number }[];
     expect(chip.height).toBeGreaterThan(18);
+    // Arial where the runner has it (or a metric-compatible alias), else the generic it falls back to
+    const status = texts(errorBadge.layers).find((t) => t.characters === "Status")!;
+    expect(["Arial", "Inter"]).toContain(status.fontFamily);
+    expect(status).toMatchObject({ fontStack: expect.stringContaining("Arial"), fontWeight: 400 });
+    expect(texts(badge.variants[3].layers).find((t) => t.characters === "Status")?.fontWeight).toBe(700);
+
+    const [plainButton, loadingButton] = byTitle["Example/Button"].variants;
+    const save = texts(plainButton.layers).find((t) => t.characters === "Save")!;
+    expect(save).toMatchObject({
+      fontFamily: "Inter",
+      fontStack: expect.stringContaining("system-ui"),
+      fontWeight: 600,
+      letterSpacing: { unit: "PIXELS", value: 0.6 },
+    });
+    expect(texts(loadingButton.layers)).toEqual([]);
 
     const icon = byTitle["Example/Icon"];
     expect(icon.source).toBe("stories");
@@ -96,8 +121,14 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     ]);
 
     const dialog = byTitle["Overlays/Dialog"];
-    expect(dialog.variants[0].kind).toBe("layers");
-    expect(JSON.stringify(dialog.variants[0].layers)).toContain("Delete this record?");
+    const open = dialog.variants.find((v) => v.props.Story === "Open")!;
+    expect(open.kind).toBe("layers");
+    expect(JSON.stringify(open.layers)).toContain("Delete this record?");
+    // the play function opened and closed it again; the export keeps it open, in every theme
+    const played = dialog.variants.find((v) => v.props.Story === "Played")!;
+    expect(texts(played.layers).map((t) => t.characters)).toEqual(["Reset", "Confirm reset?"]);
+    expect(played.width).toBeGreaterThanOrEqual(500);
+    expect(played.colorTuples?.every((t) => t !== null)).toBe(true);
 
     const reasons = Object.fromEntries(result.report.skipped.map((s) => [s.id, s.reason]));
     expect(reasons["example-badge--behaviour"]).toBe("tagged !dev");

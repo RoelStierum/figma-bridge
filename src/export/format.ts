@@ -2,6 +2,16 @@ import { z } from "zod";
 
 export const EXPORT_VERSION = 1;
 
+/** Corner radius fields a layer can carry, in the order radiusTuples (and the importer) walk them. */
+export const RADIUS_FIELDS = [
+  "cornerRadius",
+  "topLeftRadius",
+  "topRightRadius",
+  "bottomRightRadius",
+  "bottomLeftRadius",
+] as const;
+export type RadiusField = (typeof RADIUS_FIELDS)[number];
+
 const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 
 export const Variant = z.object({
@@ -19,6 +29,8 @@ export const Variant = z.object({
    * or null where a theme changed the layer structure. Only present with more than one theme.
    */
   colorTuples: z.array(z.array(z.string()).nullable()).optional(),
+  /** Like colorTuples for every RADIUS_FIELDS value a layer sets: its px value in every theme, or null. */
+  radiusTuples: z.array(z.array(z.number()).nullable()).optional(),
   width: z.number(),
   height: z.number(),
   hash: z.string(),
@@ -46,7 +58,7 @@ export const ExportFile = z.object({
   tokens: z.object({
     themeGlobal: z.string().optional(),
     themes: z.array(z.string()),
-    /** CSS custom property -> value per theme (colors as hex, everything else as computed). */
+    /** CSS custom property -> value per theme (colors as hex, lengths as px, everything else as computed). */
     values: z.record(z.string(), z.record(z.string(), z.string())),
   }),
   components: z.array(Component),

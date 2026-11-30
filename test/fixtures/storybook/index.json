@@ -49,6 +49,27 @@
       "name": "Open",
       "type": "story",
       "tags": ["dev"]
+    },
+    "example-button--default": {
+      "id": "example-button--default",
+      "title": "Example/Button",
+      "name": "Default",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "example-button--loading": {
+      "id": "example-button--loading",
+      "title": "Example/Button",
+      "name": "Loading",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "overlays-dialog--played": {
+      "id": "overlays-dialog--played",
+      "title": "Overlays/Dialog",
+      "name": "Played",
+      "type": "story",
+      "tags": ["dev"]
     }
   }
 }
