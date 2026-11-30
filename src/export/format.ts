@@ -14,6 +14,24 @@ export type RadiusField = (typeof RADIUS_FIELDS)[number];
 
 const Scalar = z.union([z.string(), z.number(), z.boolean()]);
 
+/**
+ * A layer for a component of another story inside this one. `component` is that story's title; `props` are the
+ * scalar props it was rendered with and `texts` its texts in depth-first order. Its only child is the subtree as
+ * drawn, for when the component is not in the file (or would nest itself).
+ */
+export const InstanceLayer = z.object({
+  type: z.literal("INSTANCE"),
+  component: z.string(),
+  props: z.record(z.string(), z.string()),
+  texts: z.array(z.string()),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  children: z.array(z.unknown()),
+});
+export type InstanceLayer = z.infer<typeof InstanceLayer>;
+
 export const Variant = z.object({
   storyId: z.string(),
   storyName: z.string(),

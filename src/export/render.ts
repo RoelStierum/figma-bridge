@@ -34,6 +34,11 @@ export interface ExportOptions {
   tokenPrefixes?: string[];
   cap?: number;
   browserChannel?: string;
+  /**
+   * Components of other stories inside a story become INSTANCE layers. `fiber` (default on) finds them in React's
+   * fiber tree; `attr` names an attribute whose value is the component's Storybook title, for any framework.
+   */
+  nested?: { fiber?: boolean; attr?: string };
   log?: (line: string) => void;
 }
 
@@ -114,7 +119,11 @@ async function launch(channel?: string): Promise<Browser> {
 }
 
 /** The helpers run as init scripts, so they watch the story from its first render (play functions included). */
-async function preparePage(page: Page) {
+async function preparePage(page: Page, nested: NonNullable<ExportOptions["nested"]>) {
+  await page.addInitScript((config) => (window.__figmaNested = config), {
+    fiber: nested.fiber ?? true,
+    attr: nested.attr,
+  });
   // init scripts run inside a function, so the bundle's top-level `var htmlToFigma` would stay local
   await page.addInitScript({ content: `${htmlToFigmaWithRefs};window.htmlToFigma = htmlToFigma;` });
   await page.addInitScript(installHelpers);
@@ -364,7 +373,7 @@ export async function exportStorybook(opts: ExportOptions): Promise<ExportFile> 
           httpCredentials: credentials(opts.auth),
         });
         const page = await context.newPage();
-        await preparePage(page);
+        await preparePage(page, opts.nested ?? {});
         return page;
       }),
     );

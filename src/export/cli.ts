@@ -32,6 +32,7 @@ try {
     themeGlobal: process.env.STORYBOOK_THEME_GLOBAL,
     tokenPrefixes: list(process.env.STORYBOOK_TOKEN_PREFIX),
     browserChannel: process.env.STORYBOOK_BROWSER_CHANNEL,
+    nested: { fiber: process.env.STORYBOOK_NESTED !== "0", attr: process.env.STORYBOOK_COMPONENT_ATTR || undefined },
     log,
   });
   mkdirSync(dirname(out), { recursive: true });
