@@ -34,10 +34,34 @@ function firstFamily(css: unknown) {
   );
 }
 
-interface Build {
+/** Where a solid paint of the layer JSON ended up, in the export's colorTuples order. */
+export interface SolidSlot {
+  node: SceneNode;
+  field: "fills" | "strokes";
+  index: number;
+}
+
+export interface Build {
   created: number;
   fallbacks: Set<string>;
   skipped: number;
+  solids: SolidSlot[];
+}
+
+export const newBuild = (): Build => ({ created: 0, fallbacks: new Set(), skipped: 0, solids: [] });
+
+/** Records every SOLID paint by its index after IMAGE paints are dropped, depth-first, fills before strokes. */
+function recordSolids(node: SceneNode, layer: Layer, build: Build) {
+  for (const field of ["fills", "strokes"] as const) {
+    const raw = layer[field];
+    if (!Array.isArray(raw)) continue;
+    let kept = 0;
+    for (const paint of raw as Paint[]) {
+      if (paint?.type === "IMAGE") continue;
+      if (paint?.type === "SOLID") build.solids.push({ node, field, index: kept });
+      kept++;
+    }
+  }
 }
 
 function copyCommon(node: SceneNode, layer: Layer, build: Build) {
@@ -116,6 +140,7 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin
 
   parent.appendChild(node);
   copyCommon(node, layer, build);
+  recordSolids(node, layer, build);
   const x = num(layer.x) ?? origin.x;
   const y = num(layer.y) ?? origin.y;
   node.x = x - origin.x;
@@ -131,17 +156,44 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin
   }
 }
 
-export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: OpContext) {
-  const xs = input.layers.map((l) => num(l.x) ?? 0);
-  const ys = input.layers.map((l) => num(l.y) ?? 0);
-  const origin = { x: Math.min(...xs), y: Math.min(...ys) };
-  const right = Math.max(...input.layers.map((l) => (num(l.x) ?? 0) + (num(l.width) ?? 0)));
-  const bottom = Math.max(...input.layers.map((l) => (num(l.y) ?? 0) + (num(l.height) ?? 0)));
+/** The top-left corner and size of the layers' bounding box (layer coordinates are absolute). */
+export function layerBounds(layers: readonly Layer[]) {
+  const x = Math.min(...layers.map((l) => num(l.x) ?? 0));
+  const y = Math.min(...layers.map((l) => num(l.y) ?? 0));
+  const right = Math.max(...layers.map((l) => (num(l.x) ?? 0) + (num(l.width) ?? 0)));
+  const bottom = Math.max(...layers.map((l) => (num(l.y) ?? 0) + (num(l.height) ?? 0)));
+  return { x, y, width: Math.max(right - x, 1), height: Math.max(bottom - y, 1) };
+}
 
+/** Builds the layers into `parent`, positioned relative to their bounding box. */
+export async function buildInto(
+  parent: BaseNode & ChildrenMixin,
+  layers: readonly Layer[],
+  build: Build,
+  onLayer?: (done: number) => void,
+) {
+  const origin = layerBounds(layers);
+  try {
+    for (const [i, layer] of layers.entries()) {
+      await buildLayer(layer, parent, origin, build);
+      onLayer?.(i + 1);
+    }
+  } catch (err) {
+    throw err instanceof BridgeError
+      ? err
+      : new BridgeError(
+          "FIGMA_ERROR",
+          `import stopped after ${build.created} nodes: ${err instanceof Error ? err.message : err}`,
+        );
+  }
+}
+
+export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: OpContext) {
+  const bounds = layerBounds(input.layers);
   const wrapper = figma.createFrame();
   wrapper.name = input.name ?? "Imported layers";
   wrapper.fills = [];
-  wrapper.resize(Math.max(right - origin.x, 1), Math.max(bottom - origin.y, 1));
+  wrapper.resize(bounds.width, bounds.height);
   const parent = input.parent ? await requireContainer(input.parent) : figma.currentPage;
   parent.appendChild(wrapper);
   if (parent.type === "PAGE") {
@@ -153,20 +205,9 @@ export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: 
     if (input.y !== undefined) wrapper.y = input.y;
   }
 
-  const build: Build = { created: 1, fallbacks: new Set(), skipped: 0 };
-  try {
-    for (const [i, layer] of input.layers.entries()) {
-      await buildLayer(layer, wrapper, origin, build);
-      ctx.progress(i + 1, input.layers.length, `layer ${i + 1}`);
-    }
-  } catch (err) {
-    throw err instanceof BridgeError
-      ? err
-      : new BridgeError(
-          "FIGMA_ERROR",
-          `import stopped after ${build.created} nodes: ${err instanceof Error ? err.message : err}`,
-        );
-  }
+  const build = newBuild();
+  build.created = 1;
+  await buildInto(wrapper, input.layers, build, (done) => ctx.progress(done, input.layers.length, `layer ${done}`));
   return {
     root: summarize(wrapper),
     created: build.created,
