@@ -4,3 +4,4 @@ exports/
 plugin/code.js
 plugin/ui.html
 *.log
+/compare/

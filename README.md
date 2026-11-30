@@ -158,6 +158,16 @@ The sync does the following:
 
 There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 
+### Compare with Storybook
+
+After a sync, `npm run compare` checks every variant: it renders the story like the export did, exports the synced component from Figma, and scores the pixel difference (mean RGB difference, 0 is identical). It writes `compare/report.html`, worst first, with the Storybook image, the Figma image and a difference heatmap per variant.
+
+```bash
+STORYBOOK_URL=https://storybook.example.com npm run compare -- --export exports/figma-export.json --include "Inputs/" --limit 50
+```
+
+It starts its own figma-bridge server, so close other AI sessions that hold port 3055, or pass `--bridge <url>` to reuse a running test driver. Figma is asked for one image at a time to keep the plugin responsive.
+
 ## Configuration
 
 | Variable                  | Default    | Purpose                                                |

@@ -3,6 +3,6 @@
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/export", "src/shared", "test/export"],
+  "include": ["src/export", "src/compare", "src/shared", "test/export"],
   "exclude": []
 }
