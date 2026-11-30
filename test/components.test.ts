@@ -93,6 +93,12 @@ describe("batch refs for M3 fields", () => {
     });
   });
 
+  it("resolves known refs in property values and keeps text that only looks like one", () => {
+    expect(
+      resolveRefs({ defaultValue: "@card", properties: { Icon: "@open", Label: "@handle", On: true } }, refs),
+    ).toEqual({ defaultValue: "1:1", properties: { Icon: "1:2", Label: "@handle", On: true } });
+  });
+
   it("leaves values outside id fields alone", () => {
     expect(resolveRefs({ name: "@card", values: { Light: "@x" } }, refs)).toEqual({
       name: "@card",

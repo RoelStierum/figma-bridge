@@ -346,9 +346,17 @@ export function resolveRefs(args: Record<string, unknown>, refs: Map<string, str
     if (!id) throw new Error(`unknown ref ${value}; name it with "ref" on an earlier operation`);
     return id;
   };
+  // Property values can be a component (INSTANCE_SWAP) or text that happens to start with "@",
+  // so they only change when the name is a known ref.
+  const soft = (value: unknown) =>
+    typeof value === "string" && value.startsWith("@") ? (refs.get(value.slice(1)) ?? value) : value;
   const out = { ...args };
   for (const key of REF_FIELDS) if (key in out) out[key] = resolve(out[key]);
   for (const key of REF_LIST_FIELDS) if (Array.isArray(out[key])) out[key] = (out[key] as unknown[]).map(resolve);
+  if ("defaultValue" in out) out.defaultValue = soft(out.defaultValue);
+  if (out.properties && typeof out.properties === "object") {
+    out.properties = Object.fromEntries(Object.entries(out.properties).map(([k, v]) => [k, soft(v)]));
+  }
   return out;
 }
 
