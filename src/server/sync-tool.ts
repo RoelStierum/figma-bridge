@@ -26,9 +26,10 @@ export const syncTool = {
     source: z.string().min(1).describe("Path or http(s) URL of the export JSON (npm run export)"),
     page: syncOp.input.shape.page,
     dryRun: syncOp.input.shape.dryRun.describe("Report what would change without touching the file"),
+    force: syncOp.input.shape.force.describe("Rebuild every variant, also unchanged ones (node ids stay)"),
   }),
   timeoutMs: syncOp.timeoutMs,
-  async prepare(args: { source: string; page?: string; dryRun?: boolean }): Promise<SyncInput> {
+  async prepare(args: { source: string; page?: string; dryRun?: boolean; force?: boolean }): Promise<SyncInput> {
     let payload;
     try {
       payload = fromExport(await readSource(args.source));
@@ -36,6 +37,6 @@ export const syncTool = {
       if (err instanceof BridgeError) throw err;
       throw new BridgeError("INVALID_INPUT", `not a figma-bridge export: ${err instanceof Error ? err.message : err}`);
     }
-    return { page: args.page ?? "Components", dryRun: args.dryRun ?? false, payload };
+    return { page: args.page ?? "Components", dryRun: args.dryRun ?? false, force: args.force ?? false, payload };
   },
 };

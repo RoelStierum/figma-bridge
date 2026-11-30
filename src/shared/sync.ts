@@ -44,6 +44,7 @@ export const syncOp = {
   input: z.object({
     page: z.string().min(1).default("Components"),
     dryRun: z.boolean().default(false),
+    force: z.boolean().default(false),
     payload: SyncPayload,
   }),
   timeoutMs: 600_000,
@@ -123,8 +124,11 @@ export interface SyncPlan {
 
 const identity = (storyId: string, key: string) => `${storyId}\u0000${key}`;
 
-/** Which variants are new, changed, unchanged, or no longer in the export. Never plans a deletion. */
-export function planSync(payload: SyncPayload, existing: readonly ExistingVariant[]): SyncPlan {
+/**
+ * Which variants are new, changed, unchanged, or no longer in the export. Never plans a deletion.
+ * `force` rebuilds unchanged variants too, for when the importer improved but the export did not change.
+ */
+export function planSync(payload: SyncPayload, existing: readonly ExistingVariant[], force = false): SyncPlan {
   const byIdentity = new Map(existing.map((e) => [identity(e.storyId, e.variantKey), e]));
   const seen = new Set<string>();
   const plan: SyncPlan = { create: [], update: [], unchanged: [], orphaned: [] };
@@ -135,7 +139,7 @@ export function planSync(payload: SyncPayload, existing: readonly ExistingVarian
       seen.add(id);
       const found = byIdentity.get(id);
       if (!found) plan.create.push({ component, variant });
-      else if (found.hash === variant.hash) plan.unchanged.push({ component, variant, nodeId: found.nodeId });
+      else if (found.hash === variant.hash && !force) plan.unchanged.push({ component, variant, nodeId: found.nodeId });
       else plan.update.push({ component, variant, nodeId: found.nodeId });
     }
   }

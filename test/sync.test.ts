@@ -161,6 +161,16 @@ describe("planSync", () => {
     expect(plan.orphaned.map((o) => o.nodeId)).toEqual(["1:3"]);
   });
 
+  it("rebuilds unchanged variants in place when forced", () => {
+    const plan = planSync(
+      payload,
+      [existing("loading=false, size=small", "actions-button--default", "h1", "1:1")],
+      true,
+    );
+    expect(plan.unchanged).toHaveLength(0);
+    expect(plan.update.map((u) => u.nodeId)).toEqual(["1:1"]);
+  });
+
   it("matches on story id and variant key together", () => {
     const plan = planSync(payload, [existing("Story=Default", "actions-button--default", "h1", "1:9")]);
     expect(plan.orphaned.map((o) => o.nodeId)).toEqual(["1:9"]);
