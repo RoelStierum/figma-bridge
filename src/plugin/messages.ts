@@ -19,5 +19,6 @@ export type CodeToUi =
   | { kind: "token"; token: string }
   | { kind: "file"; fileName: string; editorType: string }
   | { kind: "layout"; compact: boolean }
-  | { kind: "last"; text: string }
+  | { kind: "last"; text: string; count?: number }
+  | { kind: "context"; page: string; selection: number }
   | { kind: "frame"; frame: ResponseFrame | ProgressFrame };

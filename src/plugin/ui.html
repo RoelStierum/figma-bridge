@@ -126,6 +126,11 @@
       dl > .wide {
         grid-column: 1 / -1;
       }
+      .server {
+        margin-top: 8px;
+        text-transform: none;
+        letter-spacing: 0;
+      }
       dd {
         margin: 2px 0 0;
         font: 12px var(--mono);
@@ -189,8 +194,16 @@
           <dd id="file">–</dd>
         </div>
         <div>
-          <dt class="label">Server</dt>
-          <dd>localhost:3055</dd>
+          <dt class="label">Page</dt>
+          <dd id="page">–</dd>
+        </div>
+        <div>
+          <dt class="label">Selection</dt>
+          <dd id="selection">–</dd>
+        </div>
+        <div>
+          <dt class="label">AI actions</dt>
+          <dd id="count">0 since start</dd>
         </div>
         <div class="wide">
           <dt class="label">Last action</dt>
@@ -207,6 +220,7 @@
         <div class="detail">Tell your AI agent: <span class="phrase" id="phrase"></span></div>
       </section>
       <button id="reconnect" hidden>Reconnect</button>
+      <div class="label server">Server ws://localhost:3055</div>
     </main>
   </body>
 </html>

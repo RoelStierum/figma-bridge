@@ -125,6 +125,12 @@ figma.showUI(__html__, { ...(compact ? STRIP : FULL), title: "figma-bridge · ke
 figma.root.setRelaunchData({ connect: "Let your AI tool read and edit this file" });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
 post({ kind: "layout", compact });
+let actions = 0;
+const postContext = () =>
+  post({ kind: "context", page: figma.currentPage.name, selection: figma.currentPage.selection.length });
+postContext();
+figma.on("selectionchange", postContext);
+figma.on("currentpagechange", postContext);
 void figma.clientStorage.getAsync(LAST_KEY).then((last) => {
   if (typeof last === "string") post({ kind: "last", text: last });
 });
@@ -148,7 +154,7 @@ figma.ui.onmessage = async (message: UiToCode) => {
       post({ kind: "frame", frame });
       // kept in clientStorage so the window still shows it after Figma restarts the plugin
       const last = `${message.frame.type}${frame.ok ? "" : " (failed)"} · ${new Date().toLocaleTimeString()}`;
-      post({ kind: "last", text: last });
+      post({ kind: "last", text: last, count: ++actions });
       await figma.clientStorage.setAsync(LAST_KEY, last);
       break;
     }

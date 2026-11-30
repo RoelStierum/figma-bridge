@@ -98,6 +98,12 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
       break;
     case "last":
       $("last").textContent = message.text;
+      if (message.count !== undefined) $("count").textContent = `${message.count} since start`;
+      break;
+    case "context":
+      $("page").textContent = message.page;
+      $("selection").textContent =
+        message.selection === 0 ? "nothing" : `${message.selection} layer${message.selection === 1 ? "" : "s"}`;
       break;
     case "layout":
       document.body.classList.toggle("compact", message.compact);
