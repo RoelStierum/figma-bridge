@@ -14,6 +14,7 @@ import {
 import type { OpContext } from "../messages.js";
 import { buildInto, imageStore, newBuild, type Build, type ImageStore } from "./layer-tree.js";
 import { loadFont } from "./nodes.js";
+import { bindPaintColor } from "./variables.js";
 
 const KEY = {
   title: "sb:title",
@@ -122,15 +123,7 @@ function bindColors(
   build.solids.forEach((slot, i) => {
     const variable = variables.get(match(variant.colorTuples?.[i] ?? null) ?? "");
     const node = slot.node as SceneNode & MinimalFillsMixin & MinimalStrokesMixin;
-    const paints = slot.field === "fills" ? node.fills : node.strokes;
-    if (!variable || !Array.isArray(paints) || paints[slot.index]?.type !== "SOLID") {
-      unbound++;
-      return;
-    }
-    const next = [...paints];
-    next[slot.index] = figma.variables.setBoundVariableForPaint(next[slot.index] as SolidPaint, "color", variable);
-    if (slot.field === "fills") node.fills = next;
-    else node.strokes = next;
+    if (!variable || !bindPaintColor(node, slot.field, slot.index, variable)) unbound++;
   });
   return unbound;
 }
@@ -217,36 +210,75 @@ function sectionFor(page: PageNode, category: string): SectionNode {
   section.fills = [{ type: "SOLID", color: { r: 0.96, g: 0.96, b: 0.97 } }];
   section.setPluginData(KEY.category, category);
   page.appendChild(section);
-  const right = Math.max(0, ...sections.map((s) => s.x + s.width + GAP * 2));
-  section.x = right;
-  section.y = 0;
   return section;
 }
 
-/** Puts a newly created set or component below what the section already holds, with a label above it. */
-async function placeNew(section: SectionNode, node: SceneNode, title: string) {
+/** A set's or component's title label; created when missing. */
+async function labelFor(section: SectionNode, owner: SceneNode): Promise<TextNode> {
+  const existing = section.children.find(
+    (c): c is TextNode => c.type === "TEXT" && c.getPluginData(KEY.label) === owner.id,
+  );
+  if (existing) {
+    if (existing.characters !== owner.name) existing.characters = owner.name;
+    return existing;
+  }
   const { font } = await loadFont("Inter", "Medium");
   const label = figma.createText();
   label.fontName = font;
-  label.characters = title;
+  label.characters = owner.name;
   label.fontSize = 16;
-  label.setPluginData(KEY.label, title);
+  label.setPluginData(KEY.label, owner.id);
   section.appendChild(label);
-  section.appendChild(node);
+  return label;
+}
 
-  const others = section.children.filter((c) => c !== node && c !== label);
-  const rowY = others.length ? Math.max(...others.map((c) => c.y + c.height)) + GAP : SECTION_PADDING;
-  const sameRow = others.filter((c) => c.y + c.height + GAP > rowY - GAP && c.type !== "TEXT");
-  const x = sameRow.length ? Math.max(...sameRow.map((c) => c.x + c.width)) + GAP : SECTION_PADDING;
-  const fits = x + node.width <= SECTION_MAX_WIDTH;
-  label.x = fits ? x : SECTION_PADDING;
-  label.y = fits && sameRow.length ? Math.min(...sameRow.map((c) => c.y)) : rowY;
-  node.x = label.x;
-  node.y = label.y + label.height + LABEL_GAP;
+/**
+ * Lays the whole page out again after every sync: variants in a grid inside each set, each set under its label in a
+ * grid inside its section, sections side by side. Rebuilt components change size, so positions from an earlier sync
+ * cannot be kept without overlap.
+ */
+async function relayout(page: PageNode, order: Map<string, number>) {
+  const rank = (title: string) => order.get(title) ?? Number.MAX_SAFE_INTEGER;
+  const sections = page.children
+    .filter((n): n is SectionNode => n.type === "SECTION" && n.getPluginData(KEY.category) !== "")
+    .sort((a, b) => a.x - b.x);
 
-  const right = Math.max(...section.children.map((c) => c.x + c.width));
-  const bottom = Math.max(...section.children.map((c) => c.y + c.height));
-  section.resizeWithoutConstraints(right + SECTION_PADDING, bottom + SECTION_PADDING);
+  let sectionX = 0;
+  for (const section of sections) {
+    const owners = section.children
+      .filter((c): c is ComponentSetNode | ComponentNode => c.type === "COMPONENT_SET" || c.type === "COMPONENT")
+      .sort((a, b) => rank(a.getPluginData(KEY.title)) - rank(b.getPluginData(KEY.title)) || a.x - b.x);
+    // labels left from an older layout or from deleted components
+    const ownerIds = new Set(owners.map((o) => o.id));
+    for (const c of [...section.children]) {
+      if (c.type === "TEXT" && c.getPluginData(KEY.label) && !ownerIds.has(c.getPluginData(KEY.label))) c.remove();
+    }
+
+    const blocks: { owner: SceneNode; label: TextNode; width: number; height: number }[] = [];
+    for (const owner of owners) {
+      if (owner.type === "COMPONENT_SET") arrangeVariants(owner);
+      const label = await labelFor(section, owner);
+      blocks.push({
+        owner,
+        label,
+        width: Math.max(owner.width, label.width),
+        height: label.height + LABEL_GAP + owner.height,
+      });
+    }
+    const positions = gridLayout(blocks, GAP * 2, SECTION_MAX_WIDTH);
+    blocks.forEach(({ owner, label }, i) => {
+      label.x = SECTION_PADDING + positions[i].x;
+      label.y = SECTION_PADDING + positions[i].y;
+      owner.x = label.x;
+      owner.y = label.y + label.height + LABEL_GAP;
+    });
+    const right = Math.max(SECTION_PADDING, ...section.children.map((c) => c.x + c.width));
+    const bottom = Math.max(SECTION_PADDING, ...section.children.map((c) => c.y + c.height));
+    section.resizeWithoutConstraints(right + SECTION_PADDING, bottom + SECTION_PADDING);
+    section.x = sectionX;
+    section.y = 0;
+    sectionX += section.width + GAP * 2;
+  }
 }
 
 function ownerOf(page: PageNode, title: string): ComponentSetNode | ComponentNode | undefined {
@@ -310,26 +342,23 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
         arrangeVariants(owner);
       } else if (!owner && fresh.length === 1 && component.variants.length === 1) {
         fresh[0].setPluginData(KEY.title, component.title);
-        await placeNew(section, fresh[0], component.name);
+        fresh[0].name = component.name;
+        section.appendChild(fresh[0]);
       } else {
         // a single component grows into a set; combining keeps every component's node id
         const members = owner ? [owner, ...fresh] : fresh;
-        const at = owner ? { parent: owner.parent!, x: owner.x, y: owner.y } : undefined;
         if (owner) owner.setPluginData(KEY.title, "");
         for (const node of members)
           if (node.name === component.name) node.name = variantName(planProps(component, node));
-        const set = figma.combineAsVariants(members, at?.parent && "appendChild" in at.parent ? at.parent : section);
+        const set = figma.combineAsVariants(members, section);
         set.name = component.name;
         set.setPluginData(KEY.title, component.title);
-        arrangeVariants(set);
-        if (at) {
-          set.x = at.x;
-          set.y = at.y;
-        } else await placeNew(section, set, component.name);
       }
     }
     ctx.progress(i + 1, payload.components.length, component.title);
   }
+
+  await relayout(page, new Map(payload.components.map((c, i) => [c.title, i])));
 
   summary.unboundColors = run.unbound;
   summary.unboundRadii = run.unboundRadii;

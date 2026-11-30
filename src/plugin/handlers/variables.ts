@@ -143,6 +143,33 @@ export async function createVariable(input: OpInput<"create_variable">) {
   };
 }
 
+/**
+ * Binds one fill or stroke colour to a variable. A bound paint always renders at the variable's own alpha, so a
+ * colour used at 40% would turn solid: on a single-paint leaf (a backdrop, a tint) that opacity moves to the layer;
+ * anywhere else the paint stays unbound. Returns whether it was bound.
+ */
+export function bindPaintColor(
+  node: SceneNode & MinimalFillsMixin & MinimalStrokesMixin,
+  field: "fills" | "strokes",
+  index: number,
+  variable: Variable,
+): boolean {
+  const paints = node[field];
+  if (!Array.isArray(paints) || paints[index]?.type !== "SOLID") return false;
+  const paint = paints[index] as SolidPaint;
+  const opacity = paint.opacity ?? 1;
+  if (opacity < 1) {
+    const leaf = !("children" in node) && paints.length === 1 && field === "fills" && !node.strokes.length;
+    if (!leaf || !("opacity" in node)) return false;
+    node.opacity *= opacity;
+  }
+  const next = [...paints];
+  next[index] = figma.variables.setBoundVariableForPaint({ ...paint, opacity: 1 }, "color", variable);
+  if (field === "fills") node.fills = next;
+  else node.strokes = next;
+  return true;
+}
+
 export async function bindVariable(input: OpInput<"bind_variable">) {
   const node = await requireNode(input.id);
   const variable = await requireVariable(input.variableId);
@@ -156,10 +183,13 @@ export async function bindVariable(input: OpInput<"bind_variable">) {
         `${input.field}[${input.index}] must be a solid paint to bind a color variable`,
       );
     }
-    const next = [...paints];
-    next[input.index] = figma.variables.setBoundVariableForPaint(next[input.index] as SolidPaint, "color", variable);
-    if (input.field === "fills") target.fills = next;
-    else target.strokes = next;
+    if (!bindPaintColor(target, input.field, input.index, variable)) {
+      throw new BridgeError(
+        "INVALID_INPUT",
+        `${input.field}[${input.index}] is semi-transparent on a layer with children or other paints; a bound colour ` +
+          "would render opaque, so it stays unbound",
+      );
+    }
   } else {
     if (!(input.field in node)) throw new BridgeError("INVALID_INPUT", `${node.type} has no ${input.field}`);
     node.setBoundVariable(input.field, variable);
