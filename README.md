@@ -153,7 +153,8 @@ The sync does the following:
 - **Variants.** Each component becomes a component set. Its `select`, `radio` and `boolean` argTypes become variant properties (`size=small, loading=false`). When that would mean too many variants, it uses one variant per story instead (`Story=Default`).
 - **Themes.** The theme colors become a **Storybook tokens** variable collection with one mode per theme. Fills and strokes that match a token in every theme are bound to it. On the Starter plan, which allows one mode, you get one collection per theme instead.
 - **Re-syncing is safe.** Each component remembers its story id and a content hash. Unchanged stories are skipped, and changed ones are rebuilt in place, so their node ids stay and existing instances keep working. Stories that disappeared are reported as orphaned and never deleted.
-- **Layout.** There is one section per category, with every set labelled. A re-sync only places new sets, so anything you moved by hand stays where it is.
+- **Layout.** There is one section per category, with every set labelled. The sync owns this page and lays it out again every time, because rebuilt components change size; put your own designs on another page.
+- **How it stays linked.** There is no live connection: each component stores its story id and a content hash. Run the export and sync again whenever the Storybook changes (by hand, or from CI after each Storybook deploy, with the export file published at a URL the sync can read).
 
 There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 
