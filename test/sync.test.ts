@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildOrder,
   fromExport,
   gridLayout,
+  instanceEdge,
   normalizeHex,
+  pickVariant,
   planSync,
   SyncPayload,
   syncOp,
@@ -248,6 +251,71 @@ describe("gridLayout", () => {
 
   it("never wraps a box that is wider than the row on its own", () => {
     expect(gridLayout([{ width: 500, height: 5 }], 10, 100)).toEqual([{ x: 0, y: 0 }]);
+  });
+});
+
+describe("nested components", () => {
+  const instance = (component: string, children: unknown[] = []) => ({
+    type: "INSTANCE",
+    component,
+    props: {},
+    texts: [],
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+    children,
+  });
+
+  it("lists the components a variant uses, nested ones and repeats included once", () => {
+    const [button] = exportFile.components;
+    const modal = {
+      ...button,
+      title: "Overlays/Modal",
+      variants: [
+        {
+          ...button.variants[0],
+          storyId: "overlays-modal--default",
+          layers: [
+            { type: "FRAME", children: [instance("Actions/Button"), instance("Actions/Button")] },
+            instance("Layout/Card", [instance("Feedback/Spinner")]),
+          ],
+        },
+      ],
+    };
+    const payload = fromExport({ ...exportFile, components: [...exportFile.components, modal] });
+    expect(payload.components.map((c) => c.uses)).toEqual([
+      [],
+      [],
+      ["Actions/Button", "Feedback/Spinner", "Layout/Card"],
+    ]);
+  });
+
+  it("builds used components first and leaves a cycle drawn as exported", () => {
+    const { order, blocked } = buildOrder([
+      { title: "Modal", uses: ["Button", "Form"] },
+      { title: "Form", uses: ["Button", "Modal"] },
+      { title: "Button", uses: ["Icon"] },
+      { title: "Tree", uses: ["Tree"] },
+    ]);
+    expect(order).toEqual([2, 1, 0, 3]);
+    expect([...blocked]).toEqual([instanceEdge("Form", "Modal"), instanceEdge("Tree", "Tree")]);
+  });
+
+  it("picks the variant by props first, then by texts, else the first", () => {
+    const variants = [
+      { props: { tone: "info", strong: "false" }, texts: ["Status"] },
+      { props: { tone: "error", strong: "false" }, texts: ["Status"] },
+      { props: { tone: "error", strong: "true" }, texts: ["Failed"] },
+    ];
+    expect(pickVariant(variants, { tone: "error", strong: "false", label: "x" }, ["Failed"])).toBe(1);
+    expect(pickVariant(variants, { tone: "error" }, ["Failed"])).toBe(2);
+    expect(pickVariant(variants, {}, ["Other"])).toBe(0);
+    const stories = [
+      { props: { Story: "Loading" }, texts: [] },
+      { props: { Story: "Default" }, texts: ["Save"] },
+    ];
+    expect(pickVariant(stories, { variant: "primary" }, ["Save"])).toBe(1);
   });
 });
 

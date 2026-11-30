@@ -2,7 +2,9 @@ import { parseHex } from "../../shared/color.js";
 import { variantName } from "../../shared/components.js";
 import type { Layer } from "../../shared/ops.js";
 import {
+  buildOrder,
   gridLayout,
+  instanceEdge,
   planSync,
   tokenIndex,
   type ExistingVariant,
@@ -147,6 +149,7 @@ function bindColors(
   if (!variant.colorTuples || !variables.size) return 0;
   let unbound = 0;
   build.solids.forEach((slot, i) => {
+    if (!slot) return;
     const variable = variables.get(match(variant.colorTuples?.[i] ?? null) ?? "");
     const node = slot.node as SceneNode & MinimalFillsMixin & MinimalStrokesMixin;
     if (!variable || !bindPaintColor(node, slot.field, slot.index, variable)) unbound++;
@@ -166,6 +169,7 @@ function bindRadii(
   if (!variant.radiusTuples || !variables.size) return 0;
   let unbound = 0;
   build.radii.forEach((slot, i) => {
+    if (!slot) return;
     const tuple = variant.radiusTuples?.[i];
     // square in every theme: html-to-figma writes explicit zeros, and there is nothing to bind
     if (tuple?.every((v) => v === 0)) return;
@@ -188,6 +192,10 @@ interface Run {
   unboundRadii: number;
   fallbacks: Set<string>;
   images: ImageStore;
+  /** Synced components by Storybook title, kept current as the sync creates them. */
+  owners: Map<string, ComponentSetNode | ComponentNode>;
+  blocked: Set<string>;
+  instances: number;
 }
 
 /** Clears the component and builds the variant's layers or SVG into it, keeping the node (and its id). */
@@ -204,6 +212,12 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   component.clipsContent = false;
   component.name = owner.variants.length > 1 ? variantName(variant.props) : owner.name;
   const build = newBuild(run.images);
+  build.componentFor = (title) => {
+    if (run.blocked.has(instanceEdge(owner.title, title))) return undefined;
+    const found = run.owners.get(title);
+    // the node may be the one being filled, or deleted since the sync started
+    return found && !found.removed && found !== component && found !== component.parent ? found : undefined;
+  };
   const layers = (variant.layers ?? []) as Layer[];
   if (variant.svg) {
     const svg = figma.createNodeFromSvg(variant.svg);
@@ -218,6 +232,7 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   for (const f of build.fallbacks) run.fallbacks.add(`font ${f}`);
   run.unbound += bindColors(variant, build, run.match, run.variables);
   run.unboundRadii += bindRadii(variant, build, run.matchRadius, run.variables);
+  run.instances += build.instances;
   component.setPluginData(KEY.storyId, variant.storyId);
   component.setPluginData(KEY.variant, variant.variantKey);
   component.setPluginData(KEY.hash, variant.hash);
@@ -375,12 +390,6 @@ function ownerTitle(component: ComponentNode): string {
   return component.getPluginData(KEY.title) || (component.parent as BaseNode | null)?.getPluginData?.(KEY.title) || "";
 }
 
-function ownerOf(page: PageNode, title: string): ComponentSetNode | ComponentNode | undefined {
-  return page
-    .findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })
-    .find((n) => n.getPluginData(KEY.title) === title) as ComponentSetNode | ComponentNode | undefined;
-}
-
 export async function syncStorybook(input: SyncInput, ctx: OpContext) {
   const started = Date.now();
   const { payload } = input;
@@ -400,6 +409,8 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     orphaned: plan.orphaned.map(({ nodeId, storyId, variantKey, name }) => ({ nodeId, storyId, variantKey, name })),
     unboundColors: 0,
     unboundRadii: 0,
+    /** Nested components built as instances of their synced component. */
+    instances: 0,
     fallbacks: [] as string[],
     pageId: page?.id,
     dryRun: input.dryRun,
@@ -418,13 +429,24 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     unboundRadii: 0,
     fallbacks: new Set(tokenFallbacks),
     images: imageStore(payload.images),
+    owners: new Map(),
+    blocked: new Set(),
+    instances: 0,
   };
+  for (const node of page.findAllWithCriteria({ types: ["COMPONENT_SET", "COMPONENT"] })) {
+    const title = node.getPluginData(KEY.title);
+    if (title && !run.owners.has(title)) run.owners.set(title, node);
+  }
 
   phase("tokens");
   const toUpdate = new Map(plan.update.map((u) => [u.variant, u.nodeId]));
   const toCreate = new Set(plan.create.map((c) => c.variant));
+  // nested components first, so the components holding them can use their instances
+  const { order: buildSequence, blocked } = buildOrder(payload.components);
+  run.blocked = blocked;
 
-  for (const [i, component] of payload.components.entries()) {
+  for (const [done, i] of buildSequence.entries()) {
+    const component = payload.components[i];
     const fresh: ComponentNode[] = [];
     for (const variant of component.variants) {
       const nodeId = toUpdate.get(variant);
@@ -442,7 +464,8 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
 
     if (fresh.length) {
       const section = sectionFor(page, component.category);
-      const owner = ownerOf(page, component.title);
+      const found = run.owners.get(component.title);
+      const owner = found && !found.removed ? found : undefined;
       if (owner?.type === "COMPONENT_SET") {
         for (const node of fresh) owner.appendChild(node);
         arrangeVariants(owner);
@@ -450,6 +473,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
         fresh[0].setPluginData(KEY.title, component.title);
         fresh[0].name = component.name;
         section.appendChild(fresh[0]);
+        run.owners.set(component.title, fresh[0]);
       } else {
         // a single component grows into a set; combining keeps every component's node id
         const members = owner ? [owner, ...fresh] : fresh;
@@ -459,9 +483,10 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
         const set = figma.combineAsVariants(members, section);
         set.name = component.name;
         set.setPluginData(KEY.title, component.title);
+        run.owners.set(component.title, set);
       }
     }
-    ctx.progress(i + 1, payload.components.length, component.title);
+    ctx.progress(done + 1, payload.components.length, component.title);
     await breathe();
   }
 
@@ -475,6 +500,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
 
   summary.unboundColors = run.unbound;
   summary.unboundRadii = run.unboundRadii;
+  summary.instances = run.instances;
   summary.fallbacks = [...run.fallbacks];
   summary.seconds = Math.round((Date.now() - started) / 1000);
   return summary;
