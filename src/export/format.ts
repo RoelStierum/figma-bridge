@@ -1,0 +1,59 @@
+import { z } from "zod";
+
+export const EXPORT_VERSION = 1;
+
+const Scalar = z.union([z.string(), z.number(), z.boolean()]);
+
+export const Variant = z.object({
+  storyId: z.string(),
+  storyName: z.string(),
+  /** Figma variant properties, e.g. { size: "small", loading: "false" } or { Story: "Default" }. */
+  props: z.record(z.string(), z.string()),
+  /** The args this variant was rendered with (only the ones the matrix varies). */
+  args: z.record(z.string(), Scalar),
+  kind: z.enum(["layers", "svg"]),
+  layers: z.array(z.unknown()).optional(),
+  svg: z.string().optional(),
+  /**
+   * Per solid paint, in depth-first fills-then-strokes order: its hex color in every theme (tokens.themes order),
+   * or null where a theme changed the layer structure. Only present with more than one theme.
+   */
+  colorTuples: z.array(z.array(z.string()).nullable()).optional(),
+  width: z.number(),
+  height: z.number(),
+  hash: z.string(),
+});
+export type Variant = z.infer<typeof Variant>;
+
+export const Component = z.object({
+  title: z.string(),
+  category: z.string(),
+  name: z.string(),
+  /** "args" when the variants come from the first story's argTypes matrix, "stories" for one per story. */
+  source: z.enum(["args", "stories"]),
+  /** argTypes left at their default because varying them would exceed the cap. */
+  pinned: z.array(z.string()),
+  variants: z.array(Variant),
+});
+export type Component = z.infer<typeof Component>;
+
+export const ReportEntry = z.object({ id: z.string(), reason: z.string() });
+
+export const ExportFile = z.object({
+  version: z.literal(EXPORT_VERSION),
+  storybookUrl: z.string(),
+  exportedAt: z.string(),
+  tokens: z.object({
+    themeGlobal: z.string().optional(),
+    themes: z.array(z.string()),
+    /** CSS custom property -> value per theme (colors as hex, everything else as computed). */
+    values: z.record(z.string(), z.record(z.string(), z.string())),
+  }),
+  components: z.array(Component),
+  report: z.object({
+    skipped: z.array(ReportEntry),
+    fallbacks: z.array(ReportEntry),
+    errors: z.array(ReportEntry),
+  }),
+});
+export type ExportFile = z.infer<typeof ExportFile>;

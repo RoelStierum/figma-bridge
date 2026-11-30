@@ -1,0 +1,151 @@
+<!doctype html>
+<!--
+  A stand-in for a Storybook preview iframe: just enough of window.__STORYBOOK_PREVIEW__ and the addons
+  channel (loadStory, args, globals, updateStoryArgs, updateGlobals, storyRendered) for the export to run.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --color-info: oklch(0.55 0.2 250);
+        --color-error: #dc2626;
+        --color-text: #ffffff;
+        --radius-chip: 4px;
+      }
+      [data-theme="dark"] {
+        --color-info: oklch(0.75 0.12 250);
+        --color-error: #f87171;
+        --color-text: #09090b;
+      }
+      body {
+        margin: 16px;
+        font:
+          14px Arial,
+          sans-serif;
+      }
+      .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: var(--radius-chip);
+        color: var(--color-text);
+      }
+      .tone-info {
+        background: var(--color-info);
+      }
+      .tone-error {
+        background: var(--color-error);
+      }
+      .strong {
+        font-weight: 700;
+      }
+      .dialog {
+        position: fixed;
+        left: 100px;
+        top: 80px;
+        width: 240px;
+        padding: 16px;
+        background: #ffffff;
+        border: 1px solid #71717a;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="storybook-root"></div>
+    <script>
+      const stories = {
+        "example-badge--default": {
+          title: "Example/Badge",
+          name: "Default",
+          argTypes: {
+            tone: { control: { type: "select" }, options: ["info", "error"] },
+            strong: { control: { type: "boolean" } },
+            label: { control: { type: "text" } },
+          },
+          initialArgs: { tone: "info", strong: false, label: "Status" },
+          render: (a) => `<span class="badge tone-${a.tone}${a.strong ? " strong" : ""}">${a.label}</span>`,
+        },
+        "example-badge--plain": {
+          title: "Example/Badge",
+          name: "Plain",
+          argTypes: {},
+          initialArgs: { label: "Plain" },
+          render: (a) => `<span class="badge tone-info">${a.label}</span>`,
+        },
+        "example-icon--small": {
+          title: "Example/Icon",
+          name: "Small",
+          argTypes: { filled: { control: "boolean" } },
+          initialArgs: {},
+          render: () =>
+            `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="#1e3a8a"/></svg>`,
+        },
+        "example-icon--large": {
+          title: "Example/Icon",
+          name: "Large",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12" fill="#1e3a8a"/></svg>`,
+        },
+        "overlays-dialog--open": {
+          title: "Overlays/Dialog",
+          name: "Open",
+          argTypes: {},
+          initialArgs: {},
+          render: () => {
+            const dialog = document.createElement("div");
+            dialog.className = "dialog";
+            dialog.setAttribute("role", "dialog");
+            dialog.textContent = "Delete this record?";
+            document.body.appendChild(dialog);
+            return "";
+          },
+        },
+      };
+
+      const storyId = new URLSearchParams(location.search).get("id");
+      const story = stories[storyId];
+      const listeners = {};
+      let args = { ...story.initialArgs };
+      let globals = { theme: "light" };
+
+      const channel = {
+        on: (event, fn) => (listeners[event] ??= []).push(fn),
+        emit(event, payload) {
+          if (event === "updateStoryArgs") args = { ...args, ...payload.updatedArgs };
+          else if (event === "updateGlobals") globals = { ...globals, ...payload.globals };
+          else return;
+          render();
+        },
+      };
+
+      const preview = {
+        currentRender: { phase: "preparing" },
+        storyStoreValue: {
+          loadStory: async ({ storyId: id }) => ({ ...stories[id], id }),
+          projectAnnotations: {
+            globalTypes: { theme: { toolbar: { items: [{ value: "light" }, { value: "dark" }] } } },
+          },
+          userGlobals: { get: () => globals },
+          args: { get: () => args },
+        },
+      };
+
+      function render() {
+        preview.currentRender = { phase: "rendering" };
+        setTimeout(() => {
+          document.documentElement.dataset.theme = globals.theme;
+          document.querySelectorAll(".dialog").forEach((el) => el.remove());
+          document.getElementById("storybook-root").innerHTML = story.render(args);
+          preview.currentRender = { phase: "finished" };
+          (listeners.storyRendered ?? []).forEach((fn) => fn(storyId));
+        }, 20);
+      }
+
+      window.__STORYBOOK_PREVIEW__ = preview;
+      window.__STORYBOOK_ADDONS_CHANNEL__ = channel;
+      render();
+    </script>
+  </body>
+</html>
