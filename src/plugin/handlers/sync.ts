@@ -257,6 +257,8 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
         if (node?.type === "COMPONENT") await fill(node, component, variant, run);
       } else if (toCreate.has(variant)) {
         const node = figma.createComponent();
+        // created on the current page; combineAsVariants needs it on the sync page with its set
+        page.appendChild(node);
         await fill(node, component, variant, run);
         fresh.push(node);
       }
