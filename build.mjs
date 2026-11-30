@@ -57,6 +57,15 @@ const configs = [
     plugins: [rawImports],
   },
   {
+    entryPoints: ["src/compare/cli.ts"],
+    outfile: "dist/compare.js",
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    external: ["playwright"],
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  },
+  {
     entryPoints: ["src/plugin/code.ts"],
     outfile: "plugin/code.js",
     platform: "neutral",

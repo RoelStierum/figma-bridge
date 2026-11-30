@@ -36,7 +36,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepublishOnly": "npm run build",
-    "pack:mcpb": "node scripts/pack-mcpb.mjs"
+    "pack:mcpb": "node scripts/pack-mcpb.mjs",
+    "compare": "node build.mjs && node dist/compare.js"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
