@@ -1,50 +1,39 @@
+<div align="center">
+
 # figma-bridge
 
-A free, self-hosted Figma MCP server. It needs no API key and has no rate limits. Your Storybook can be synced in as real Figma components.
+**A free, self-hosted MCP server for Figma, plus a Storybook-to-Figma component sync.**
 
-figma-bridge talks to Figma through a small development plugin that runs inside the Figma desktop app. It never calls the Figma REST API, so per-plan quotas don't apply. The only limit is how fast your own machine runs.
+It needs no API key and has no rate limits. Your agent reads and writes the open file through a local Figma plugin, so the Figma REST API is never involved.
 
-It works with Claude Code, Claude Desktop, Cursor, GitHub Copilot and any other MCP client that speaks stdio.
+[![MCP](https://img.shields.io/badge/MCP-stdio-2d2f7f?style=for-the-badge)](https://modelcontextprotocol.io)
+[![Figma](https://img.shields.io/badge/Figma-plugin_API-449dd7?style=for-the-badge&logo=figma&logoColor=white)](https://developers.figma.com/docs/plugins/)
+[![Node 22](https://img.shields.io/badge/Node-22+-5bc5f2?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![MIT](https://img.shields.io/badge/License-MIT-71717a?style=for-the-badge)](./LICENSE)
 
-> **Status: early.** Milestone 1 is done: the bridge, pairing, `get_selection` and `export_node_image`. The roadmap below lists what comes next.
+</div>
+
+---
 
 ## Why
 
-Most Figma MCP servers wrap the Figma REST API. That works until you hit the per-plan rate limits, which happens within minutes once an AI agent is iterating on a design. The official Dev Mode MCP also needs a paid seat.
+Most Figma MCP servers wrap the REST API. Its per-plan rate limits run out within minutes once an agent iterates on a design, and the official Dev Mode MCP needs a paid seat.
 
-figma-bridge takes a different route:
+figma-bridge talks to the Figma desktop app through a development plugin instead:
 
-|                                 | REST-based MCP servers   | figma-bridge                     |
-| ------------------------------- | ------------------------ | -------------------------------- |
-| API key / token from Figma      | required                 | not needed                       |
-| Rate limits                     | per plan                 | none                             |
-| Works on the free Starter plan  | barely                   | yes                              |
-| Can **write** to the file       | mostly read-only         | yes (creates, edits, components) |
-| Sees the open file in real time | no, it reads saved state | yes, through the plugin API      |
-| Storybook → Figma components    | no                       | yes (roadmap: M4)                |
+- there are no quotas
+- it works on the free Starter plan
+- it sees the file live, including unsaved changes
+- it can **write** as well as read
 
-## How it works
+|                              | REST-based MCP servers | figma-bridge  |
+| ---------------------------- | ---------------------- | ------------- |
+| Figma API key                | required               | not needed    |
+| Rate limits                  | per plan               | none          |
+| Write to the file            | mostly read-only       | yes           |
+| Storybook → Figma components | no                     | yes (roadmap) |
 
-```
- MCP client (Claude, Cursor, ...)
-        │  stdio (MCP)
-        ▼
- figma-bridge server ──── ws://127.0.0.1:3055 ────► Figma plugin UI (iframe)
-   Node, zod-validated     token-paired, one             │  postMessage
-                           plugin at a time              ▼
-                                                    plugin sandbox ──► Figma Plugin API
-```
-
-- **Server.** The server only listens on `127.0.0.1`. A plugin connection has to present a pairing token before it can do anything.
-- **Requests.** Every request has an id, a 30 s timeout and a structured `{ code, message }` error.
-- **Large payloads.** Payloads over 512 KB are chunked, and long batches report MCP progress.
-- **Logging.** All logs go to stderr, because stdout belongs to the MCP transport.
-
-## Setup
-
-Requires Node 22+ and the Figma **desktop** app.
-
-### 1. Build
+## Install
 
 ```bash
 git clone https://github.com/RoelStierum/figma-bridge.git
@@ -53,123 +42,90 @@ npm install
 npm run build
 ```
 
-### 2. Add it to your MCP client
-
-**Claude Code**
+Add the server to your MCP client:
 
 ```bash
 claude mcp add --scope user figma-bridge -- node /absolute/path/to/figma-bridge/dist/server.js
 ```
 
-**`.mcp.json`** (Claude Desktop, Cursor)
+> In Claude Desktop, Cursor and other clients, add the same command to `.mcp.json` (`"command": "node"`, `"args": ["…/dist/server.js"]`). For VS Code Copilot, put it in `.vscode/mcp.json` with `"type": "stdio"`.
 
-```json
-{
-  "mcpServers": {
-    "figma-bridge": {
-      "command": "node",
-      "args": ["/absolute/path/to/figma-bridge/dist/server.js"]
-    }
-  }
-}
+Import the plugin in Figma desktop. Go to **Plugins → Development → Import plugin from manifest…** and select `plugin/manifest.json`.
+
+## Use it
+
+1. Open a design file and run **Plugins → Development → figma-bridge**.
+2. Print the pairing token with `npm run token`, paste it into the plugin and press **Connect**. The token is saved, so you only do this once.
+3. The status turns green and shows the file name. Ask your agent for `bridge_status` to confirm.
+
+```text
+> Export the selected frame as PNG and tell me what's off with the spacing.
 ```
 
-**`.vscode/mcp.json`** (GitHub Copilot)
+The agent calls `get_selection`, then `export_node_image`, and looks at the image itself.
 
-```json
-{
-  "servers": {
-    "figma-bridge": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["/absolute/path/to/figma-bridge/dist/server.js"]
-    }
-  }
-}
-```
+## What's inside
 
-### 3. Import the Figma plugin
+| Tool                | Does                                                             |
+| ------------------- | ---------------------------------------------------------------- |
+| `bridge_status`     | Whether the plugin is connected, and to which file               |
+| `get_selection`     | The selected nodes on the current page                           |
+| `export_node_image` | A node as PNG (returned as an image the agent can see) or as SVG |
 
-1. In Figma desktop, go to **Plugins → Development → Import plugin from manifest…**
-2. Select `plugin/manifest.json` from this repo.
-3. Open any design file and run **Plugins → Development → figma-bridge**.
+**Roadmap**
 
-### 4. Pair
+- **M2, create and edit:**
+  - read tools: `get_node`, `find_nodes`
+  - create tools: `create_frame`, `create_text`, `create_rectangle`, `create_ellipse`, `create_svg_node`
+  - style tools: `set_auto_layout`, `set_fills`, `set_strokes`, `set_effects`, `set_corner_radius`
+  - layout tools: `resize`, `move`, `rename`, `reparent`, `delete_node`
+  - `import_layer_tree` and `batch`, which runs many operations in one round trip
+- **M3, components and variables:** components, variants, component properties, instances, variable collections, and binding variables to fills and strokes.
+- **M4, Storybook sync:** a Playwright export of any Storybook 8+, converted to Figma layers with `@builder.io/html-to-figma`.
+  - Each component's `select`, `radio` and `boolean` argTypes become variants.
+  - The `theme` global becomes a variable collection with one mode per theme.
+  - Every component stores its story id and a content hash, so a re-sync updates it in place. Instances keep working, and removed stories are reported but never deleted.
 
-The first run generates a pairing token and saves it, so you only pair once. To print it:
-
-```bash
-npm run token
-```
-
-Paste the token into the plugin and press **Connect**. The status dot turns green and shows the file name. Ask your agent to run `bridge_status` to confirm.
-
-## Tools
-
-### Available now
-
-| Tool                | Description                                                                 |
-| ------------------- | --------------------------------------------------------------------------- |
-| `bridge_status`     | Whether the plugin is connected, and to which file                          |
-| `get_selection`     | The selected nodes on the current page                                      |
-| `export_node_image` | A node as PNG (returned as an image the agent can look at) or as SVG markup |
-
-### Roadmap
-
-| Milestone | Tools                                                                                                                                                                                                                                                                                  |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M2        | `get_document_info`, `get_pages`, `get_node`, `find_nodes`, `create_frame` / `text` / `rectangle` / `ellipse` / `svg_node`, `set_auto_layout` / `fills` / `strokes` / `effects` / `corner_radius`, `resize`, `move`, `rename`, `reparent`, `delete_node`, `import_layer_tree`, `batch` |
-| M3        | `list_local_components`, `create_component`, `combine_as_variants`, `add_component_property`, `create_instance`, `set_instance_properties`, `list_variables`, `create_variable_collection`, `create_variable`, `bind_variable`                                                         |
-| M4        | Storybook export CLI + `sync_storybook`                                                                                                                                                                                                                                                |
-
-There is no "run arbitrary JS" tool. It only exists if you start the server with `FIGMA_BRIDGE_ALLOW_EVAL=1`, and it is off by default.
-
-## Storybook → Figma (roadmap: M4)
-
-This turns your Storybook into real Figma components with variants:
-
-1. **Export.** `npm run export` opens every story of any Storybook 8+ (`STORYBOOK_URL/index.json`) in Playwright and converts the rendered DOM to Figma layers with `@builder.io/html-to-figma`. It writes the result to `exports/figma-export.json`.
-2. **Variants.** Every combination of a component's `select`, `radio` and `boolean` argTypes becomes a variant. A component with more than 32 combinations, or one whose story ignores args, falls back to one variant per story (`Story=<name>`).
-3. **Themes.** If your Storybook has a `theme` global, the CSS custom properties become a Figma variable collection with one mode per theme. Fills and strokes are then bound to those variables.
-4. **Sync.** `sync_storybook` upserts the components into the open file. Each component stores its story id and a content hash. Changed components are rebuilt in place, so node ids and existing instances survive. Removed stories are reported but never deleted.
-
-| Variable         | Purpose                                                    |
-| ---------------- | ---------------------------------------------------------- |
-| `STORYBOOK_URL`  | Base URL of the Storybook to export                        |
-| `STORYBOOK_AUTH` | Optional `user:password` for a Storybook behind Basic auth |
-
-The free Starter plan can't publish team libraries, so the sync writes into the design file itself.
+There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 
 ## Configuration
 
-| Variable                  | Default    | Purpose                                                          |
-| ------------------------- | ---------- | ---------------------------------------------------------------- |
-| `FIGMA_BRIDGE_PORT`       | `3055`     | WebSocket port. The plugin manifest allows `localhost:3055` only |
-| `FIGMA_BRIDGE_TOKEN`      | saved file | Use a fixed pairing token instead of the saved one               |
-| `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Register the `eval` tool                                         |
+| Variable                  | Default    | Purpose                                                |
+| ------------------------- | ---------- | ------------------------------------------------------ |
+| `FIGMA_BRIDGE_PORT`       | `3055`     | WebSocket port. The plugin manifest only allows `3055` |
+| `FIGMA_BRIDGE_TOKEN`      | saved file | A fixed pairing token instead of the saved one         |
+| `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Registers the `eval` tool                              |
+| `STORYBOOK_URL`           |            | Storybook to export (M4)                               |
+| `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth (M4) |
 
-The saved token lives in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere.
+The token is saved in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere. When two clients start the server, the first one owns the port and the second one answers `NOT_CONNECTED`.
 
-When two MCP clients start the server at the same time, the first one owns the port. The second keeps running and its Figma tools answer `NOT_CONNECTED`.
+## Repository layout
 
-## Development
+| Path                     | Purpose                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `src/shared/ops.ts`      | One zod schema per operation. Each entry is exposed as an MCP tool automatically.            |
+| `src/shared/protocol.ts` | Bridge frames, error codes and chunking, shared by the server and the plugin.                |
+| `src/server`             | The MCP server (stdio) and the WebSocket bridge on `127.0.0.1`: pairing, timeouts, progress. |
+| `src/plugin`             | The Figma plugin. `code.ts` runs in the sandbox, and `ui.ts` relays the WebSocket.           |
+| `test`                   | Vitest suites, including a mock plugin client, so the bridge is tested without Figma.        |
+
+To add a tool, add a schema to `ops.ts` and a handler in `src/plugin/handlers/`, then map the handler in `code.ts`.
+
+## Develop
 
 ```bash
-npm run dev          # esbuild watch: server + plugin
-npm test             # vitest, including a mock plugin client (no Figma needed)
-npm run typecheck
-npm run lint
+npm run dev            # esbuild watch: server + plugin
+npm run build          # dist/server.js, plugin/code.js, plugin/ui.html
+npm run typecheck      # tsc over server, shared, tests and plugin
+npm run lint           # ESLint (flat config)
+npm run format         # Prettier write
+npm test               # vitest: protocol, schemas and the bridge against a mock plugin
 ```
 
-| Path                     | What                                                                  |
-| ------------------------ | --------------------------------------------------------------------- |
-| `src/shared/ops.ts`      | One zod schema per operation. Each entry is an MCP tool automatically |
-| `src/shared/protocol.ts` | Bridge frames, error codes, chunking                                  |
-| `src/server/`            | MCP server and WebSocket bridge                                       |
-| `src/plugin/`            | Figma plugin: `code.ts` (sandbox) and `ui.ts` (WebSocket relay)       |
+Logs go to stderr, because stdout belongs to the MCP transport.
 
-To add a tool, add its schema to `ops.ts`, add a handler in `src/plugin/handlers/`, and map the two together in `src/plugin/code.ts`.
-
-## License
-
-MIT
+<div align="center">
+<br />
+<sub>MIT licensed · Built by <a href="https://github.com/RoelStierum">Roel Stierum</a></sub>
+</div>
