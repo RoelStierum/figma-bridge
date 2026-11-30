@@ -17,7 +17,20 @@ const texts = (layers: unknown[] | undefined, out: TextLayer[] = []): TextLayer[
   return out;
 };
 const AUTH = "reviewer:fixture-password";
-const TYPES: Record<string, string> = { ".html": "text/html", ".json": "application/json" };
+const TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+};
+
+type PaintLayer = { fills?: { type: string; imageRef?: string; url?: string }[]; children?: PaintLayer[] };
+const imagePaints = (layers: unknown[] | undefined, out: NonNullable<PaintLayer["fills"]> = []) => {
+  for (const layer of (layers ?? []) as PaintLayer[]) {
+    out.push(...(layer.fills ?? []).filter((p) => p.type === "IMAGE"));
+    imagePaints(layer.children, out);
+  }
+  return out;
+};
 
 let server: Server;
 let url: string;
@@ -151,7 +164,23 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(placeholder).toMatchObject({ fontFamily: expect.any(String) });
     expect(JSON.stringify(placeholder.fills)).not.toEqual(JSON.stringify(value.fills));
 
+    // images: fetched once, stored once by content, referenced by imageRef; the 404 one is reported and dropped
+    const [logo] = byTitle["Media/Logo"].variants;
+    const refs = imagePaints(logo.layers);
+    expect(refs).toHaveLength(3);
+    expect(refs.every((p) => p.imageRef && !p.url)).toBe(true);
+    expect(
+      Object.values(result.images)
+        .map((i) => i.mime)
+        .sort(),
+    ).toEqual(["image/png", "image/svg+xml"]);
+    expect(
+      result.images[refs.find((p) => result.images[p.imageRef!].mime === "image/svg+xml")!.imageRef!].data,
+    ).toContain("<svg");
+    expect(new Set(refs.map((p) => p.imageRef)).size).toBe(2);
+
     const reasons = Object.fromEntries(result.report.skipped.map((s) => [s.id, s.reason]));
+    expect(Object.entries(reasons).find(([id]) => id.endsWith("missing.png"))?.[1]).toMatch(/could not be fetched/);
     expect(reasons["example-badge--behaviour"]).toBe("tagged !dev");
     expect(reasons["example-badge--plain"]).toBe("covered by the args matrix");
     expect(result.report.fallbacks.map((f) => f.id)).toContain("Example/Icon");

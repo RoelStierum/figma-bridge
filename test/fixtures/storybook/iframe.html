@@ -83,6 +83,8 @@
   <body>
     <div id="storybook-root"></div>
     <script>
+      const RED_PIXEL =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
       const stories = {
         "example-badge--default": {
           title: "Example/Badge",
@@ -166,6 +168,20 @@
             await new Promise((r) => setTimeout(r, 30));
             wrapper.remove();
           },
+        },
+        // the same PNG twice (an <img> and a background) is stored once; the 404 image is reported and left out
+        "media-logo--default": {
+          title: "Media/Logo",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<div style="display: flex; gap: 8px">` +
+            `<img src="${RED_PIXEL}" width="16" height="16" alt="">` +
+            `<img src="logo.svg" width="24" height="24" alt="">` +
+            `<div style="width: 32px; height: 20px; background: url(${RED_PIXEL}) center / contain"></div>` +
+            `<img src="missing.png" width="8" height="8" alt="">` +
+            `</div>`,
         },
         "overlays-dialog--open": {
           title: "Overlays/Dialog",

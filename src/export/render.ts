@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import htmlToFigmaScript from "@builder.io/html-to-figma/browser?raw";
 import { chromium, type Browser, type Page } from "playwright";
 import { radii, solidPaints, tuples } from "./colors.js";
-import { EXPORT_VERSION, ExportFile, type Component, type Variant } from "./format.js";
+import {
+  EXPORT_VERSION,
+  ExportFile,
+  MAX_IMAGE_BYTES,
+  type Component,
+  type ImageAsset,
+  type Variant,
+} from "./format.js";
+import { imageUrls, linkImages } from "./images.js";
 import { DEFAULT_CAP, otherValue, planMatrix, variantProps, type ArgType, type ArgValue } from "./matrix.js";
 import { installHelpers, type Capture } from "./page.js";
 
@@ -138,7 +146,47 @@ interface Themes {
   values: string[];
 }
 
-async function exportComponent(page: Page, base: string, job: Job, themes: Themes, cap: number, report: Report) {
+/** Images of the whole export: each URL is fetched once and each image stored once, by content hash. */
+interface Assets {
+  refs: Map<string, string | undefined>;
+  images: Record<string, ImageAsset>;
+}
+
+async function embedImages(page: Page, layers: unknown[], assets: Assets, report: Report) {
+  const missing = imageUrls(layers).filter((url) => !assets.refs.has(url));
+  if (missing.length) {
+    const fetched = await page.evaluate((urls) => window.__figmaBridge.images(urls), missing);
+    for (const url of missing) {
+      const image = fetched[url];
+      const short = url.startsWith("data:") ? `${url.slice(0, 40)}…` : url;
+      if (!image || "error" in image) {
+        report.skipped.push({ id: short, reason: `image could not be fetched: ${image?.error ?? "no response"}` });
+        assets.refs.set(url, undefined);
+      } else if (image.bytes > MAX_IMAGE_BYTES) {
+        report.skipped.push({
+          id: short,
+          reason: `image is ${(image.bytes / 1048576).toFixed(1)} MB, over the 4 MB limit`,
+        });
+        assets.refs.set(url, undefined);
+      } else {
+        const ref = sha256(image.data).slice(0, 16);
+        assets.images[ref] = { mime: image.mime, data: image.data };
+        assets.refs.set(url, ref);
+      }
+    }
+  }
+  linkImages(layers, assets.refs);
+}
+
+async function exportComponent(
+  page: Page,
+  base: string,
+  job: Job,
+  themes: Themes,
+  cap: number,
+  report: Report,
+  assets: Assets,
+) {
   const [first] = job.stories;
   const segments = job.title.split("/");
   const component: Component = {
@@ -212,6 +260,8 @@ async function exportComponent(page: Page, base: string, job: Job, themes: Theme
               radiusTuples: tuples(captures.map((c) => radii(layersOf(c)))),
             }
           : undefined;
+      // after the tuples: those line the themes up by paint position, before any image paint is dropped
+      if (main.kind === "layers") await embedImages(page, main.layers, assets, report);
       const variant = toVariant(main, target, themed);
       if (variant) component.variants.push(variant);
       else report.skipped.push({ id: target.storyId, reason: "rendered nothing" });
@@ -275,6 +325,7 @@ export async function exportStorybook(opts: ExportOptions): Promise<ExportFile> 
     );
     if (themes.values.length) log(`themes: ${themes.values.join(", ")}`);
 
+    const assets: Assets = { refs: new Map(), images: {} };
     const components: Component[] = new Array(jobs.length);
     let next = 0;
     let done = 0;
@@ -283,7 +334,7 @@ export async function exportStorybook(opts: ExportOptions): Promise<ExportFile> 
         while (next < jobs.length) {
           const i = next++;
           try {
-            components[i] = await exportComponent(page, base, jobs[i], themes, opts.cap ?? DEFAULT_CAP, report);
+            components[i] = await exportComponent(page, base, jobs[i], themes, opts.cap ?? DEFAULT_CAP, report, assets);
             log(`[${++done}/${jobs.length}] ${jobs[i].title}: ${components[i].variants.length} variants`);
           } catch (err) {
             report.errors.push({ id: jobs[i].title, reason: (err as Error).message.split("\n")[0] });
@@ -299,6 +350,7 @@ export async function exportStorybook(opts: ExportOptions): Promise<ExportFile> 
       exportedAt: new Date().toISOString(),
       tokens,
       components: components.filter((c) => c?.variants.length),
+      images: assets.images,
       report,
     });
   } finally {

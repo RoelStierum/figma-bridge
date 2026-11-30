@@ -51,6 +51,16 @@ export type Component = z.infer<typeof Component>;
 
 export const ReportEntry = z.object({ id: z.string(), reason: z.string() });
 
+/** Larger images are left out (and reported): the sync sends the whole payload to the plugin. */
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * One image the layers use. Paints reference it as `{ type: "IMAGE", imageRef, scaleMode }`.
+ * SVG keeps its markup (imported as vectors); PNG, JPEG and GIF are base64.
+ */
+export const ImageAsset = z.object({ mime: z.string(), data: z.string() });
+export type ImageAsset = z.infer<typeof ImageAsset>;
+
 export const ExportFile = z.object({
   version: z.literal(EXPORT_VERSION),
   storybookUrl: z.string(),
@@ -62,6 +72,8 @@ export const ExportFile = z.object({
     values: z.record(z.string(), z.record(z.string(), z.string())),
   }),
   components: z.array(Component),
+  /** Every image once, by content hash. */
+  images: z.record(z.string(), ImageAsset).default({}),
   report: z.object({
     skipped: z.array(ReportEntry),
     fallbacks: z.array(ReportEntry),

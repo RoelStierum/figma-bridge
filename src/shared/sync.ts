@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ExportFile } from "../export/format.js";
+import { ExportFile, ImageAsset } from "../export/format.js";
 import { HEX_PATTERN } from "./color.js";
 import { variantName } from "./components.js";
 
@@ -39,6 +39,8 @@ export const SyncPayload = z.object({
   /** Radius tokens: px per theme, in `themes` order. */
   radii: z.array(SyncRadius).default([]),
   components: z.array(SyncComponent),
+  /** Images the layers reference by imageRef (see src/export/format.ts). */
+  images: z.record(z.string(), ImageAsset).default({}),
 });
 export type SyncPayload = z.infer<typeof SyncPayload>;
 
@@ -120,7 +122,7 @@ export function fromExport(json: unknown): SyncPayload {
       }),
     }));
 
-  return SyncPayload.parse({ themes, tokens, radii, components });
+  return SyncPayload.parse({ themes, tokens, radii, components, images: file.images });
 }
 
 /** A variant component already in the file, read from its plugin data. */
