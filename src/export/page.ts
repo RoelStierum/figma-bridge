@@ -247,6 +247,149 @@ export function installHelpers() {
     return () => changed.forEach(([el, value]) => (el.style.visibility = value));
   };
 
+  // html-to-figma only reads CSS boxes and text nodes. A native checkbox, radio or range draws nothing it can read,
+  // and an input's value or placeholder is no text node. A stand-in element on the same spot is captured instead.
+  // Round shapes get a px radius: html-to-figma drops percentages.
+  const NATIVE_BORDER = "#767676";
+  const mark = (w: number, h: number, path: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 16 16"><path d="${path}" ` +
+    `fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+  const pin = (el: HTMLElement, rect: { left: number; top: number; width: number; height: number }) => {
+    Object.assign(el.style, {
+      position: "fixed",
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      margin: "0",
+      boxSizing: "border-box",
+      pointerEvents: "none",
+    });
+    // a transformed ancestor makes `fixed` relative to itself: correct by what actually landed
+    const got = el.getBoundingClientRect();
+    el.style.left = `${2 * rect.left - got.left}px`;
+    el.style.top = `${2 * rect.top - got.top}px`;
+  };
+
+  const span = (style: Partial<CSSStyleDeclaration>, html = "") => {
+    const el = document.createElement("span");
+    Object.assign(el.style, { display: "block", ...style });
+    el.innerHTML = html;
+    return el;
+  };
+
+  const choiceStandIn = (input: HTMLInputElement, cs: CSSStyleDeclaration, rect: DOMRect) => {
+    const accent = cs.accentColor && cs.accentColor !== "auto" ? cs.accentColor : "#0075FF";
+    const on = input.checked || input.indeterminate;
+    const radio = input.type === "radio";
+    const box = span({
+      background: on && !radio ? accent : "#ffffff",
+      border: `1px solid ${on ? accent : NATIVE_BORDER}`,
+      borderRadius: radio ? `${rect.width / 2}px` : "2px",
+    });
+    if (radio && on) {
+      const d = rect.width / 2;
+      box.appendChild(
+        span({
+          position: "absolute",
+          left: `${(rect.width - d) / 2 - 1}px`,
+          top: `${(rect.height - d) / 2 - 1}px`,
+          width: `${d}px`,
+          height: `${d}px`,
+          borderRadius: `${d / 2}px`,
+          background: accent,
+        }),
+      );
+    } else if (on) {
+      box.innerHTML = mark(rect.width - 2, rect.height - 2, input.indeterminate ? "M4 8h8" : "M3.5 8.5l3 3 6-7");
+    }
+    return box;
+  };
+
+  const rangeStandIn = (input: HTMLInputElement, cs: CSSStyleDeclaration, rect: DOMRect) => {
+    const accent = cs.accentColor && cs.accentColor !== "auto" ? cs.accentColor : "#0075FF";
+    const min = Number(input.min || 0);
+    const max = Number(input.max || 100);
+    const share = max > min ? (Number(input.value) - min) / (max - min) : 0;
+    const thumb = Math.min(16, rect.height);
+    const x = (rect.width - thumb) * share;
+    const track = { position: "absolute", top: `${rect.height / 2 - 2}px`, height: "4px", borderRadius: "2px" };
+    const box = span({});
+    box.appendChild(span({ ...track, left: "0", width: `${rect.width}px`, background: "#EFEFEF" }));
+    box.appendChild(span({ ...track, left: "0", width: `${x + thumb / 2}px`, background: accent }));
+    box.appendChild(
+      span({
+        position: "absolute",
+        left: `${x}px`,
+        top: `${(rect.height - thumb) / 2}px`,
+        width: `${thumb}px`,
+        height: `${thumb}px`,
+        borderRadius: `${thumb / 2}px`,
+        background: accent,
+      }),
+    );
+    return box;
+  };
+
+  /** The value (or placeholder) of a text-like field, on its content box in the field's own font. */
+  const textStandIn = (field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, cs: CSSStyleDeclaration) => {
+    const value =
+      field instanceof HTMLSelectElement
+        ? (field.selectedOptions[0]?.text ?? "")
+        : field.type === "password"
+          ? "•".repeat(field.value.length)
+          : field.value;
+    const placeholder = "placeholder" in field ? field.placeholder : "";
+    if (!value && !placeholder) return undefined;
+    const px = (v: string) => parseFloat(v) || 0;
+    const rect = field.getBoundingClientRect();
+    const left = rect.left + px(cs.borderLeftWidth) + px(cs.paddingLeft);
+    const top = rect.top + px(cs.borderTopWidth) + px(cs.paddingTop);
+    const width = rect.width - (left - rect.left) - px(cs.borderRightWidth) - px(cs.paddingRight);
+    const height = rect.bottom - top - px(cs.borderBottomWidth) - px(cs.paddingBottom);
+    const multiline = field instanceof HTMLTextAreaElement;
+    const box = span({
+      font: cs.font,
+      letterSpacing: cs.letterSpacing,
+      textTransform: cs.textTransform,
+      textAlign: cs.textAlign,
+      color: value ? cs.color : getComputedStyle(field, "::placeholder").color,
+      whiteSpace: multiline ? "pre-wrap" : "pre",
+      overflow: "hidden",
+      lineHeight: multiline ? cs.lineHeight : `${height}px`,
+    });
+    box.textContent = value || placeholder;
+    return { box, rect: { left, top, width, height } };
+  };
+
+  const standInForms = (root: Element) => {
+    const added: HTMLElement[] = [];
+    for (const field of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "input, select, textarea",
+    )) {
+      const rect = field.getBoundingClientRect();
+      // sr-only and opacity-0 inputs sit under a styled control that html-to-figma already captures
+      if (!visible(field) || rect.width <= 2 || rect.height <= 2 || effectiveOpacity(field) < 0.01) continue;
+      const cs = getComputedStyle(field);
+      const native = cs.appearance !== "none";
+      const type = field instanceof HTMLInputElement ? field.type : field.tagName.toLowerCase();
+      let placed: { box: HTMLElement; rect: { left: number; top: number; width: number; height: number } } | undefined;
+      if (type === "checkbox" || type === "radio") {
+        if (native) placed = { box: choiceStandIn(field as HTMLInputElement, cs, rect), rect };
+      } else if (type === "range") {
+        if (native) placed = { box: rangeStandIn(field as HTMLInputElement, cs, rect), rect };
+      } else if (!["hidden", "file", "image", "color", "submit", "reset", "button"].includes(type)) {
+        placed = textStandIn(field, cs);
+      }
+      if (!placed) continue;
+      field.insertAdjacentElement("afterend", placed.box);
+      pin(placed.box, placed.rect);
+      added.push(placed.box);
+    }
+    return () => added.forEach((el) => el.remove());
+  };
+
   // a dialog element is often a zero-height wrapper around positioned content
   const rendered = (el: Element) => visible(el) || [...el.querySelectorAll("*")].some(visible);
   const openDialog = () =>
@@ -274,6 +417,7 @@ export function installHelpers() {
       }
       const target = portals.length ? document.body : root;
       const restore = hideTransparent(target);
+      const removeForms = standInForms(target);
       let layers: any[];
       let styles: ReturnType<typeof textStyles>;
       try {
@@ -281,6 +425,7 @@ export function installHelpers() {
         const [page] = withRgbComputedStyle(() => window.htmlToFigma.htmlToFigma(target, true));
         layers = page?.children ?? [];
       } finally {
+        removeForms();
         restore();
       }
       if (!layers.length) return { kind: "empty" };

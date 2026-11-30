@@ -70,6 +70,13 @@
       "name": "Played",
       "type": "story",
       "tags": ["dev"]
+    },
+    "forms-controls--default": {
+      "id": "forms-controls--default",
+      "title": "Forms/Controls",
+      "name": "Default",
+      "type": "story",
+      "tags": ["dev"]
     }
   }
 }
