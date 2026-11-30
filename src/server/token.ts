@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { configDir } from "../setup/paths.js";
 
 /**
  * The token the plugin receives after pairing. It is persisted, because the MCP client starts a fresh
@@ -11,9 +11,7 @@ export function loadToken(): string {
   const fromEnv = process.env.FIGMA_BRIDGE_TOKEN?.trim();
   if (fromEnv) return fromEnv;
 
-  const dir = process.env.APPDATA
-    ? join(process.env.APPDATA, "figma-bridge")
-    : join(homedir(), ".config", "figma-bridge");
+  const dir = configDir();
   const file = join(dir, "token");
   try {
     const stored = readFileSync(file, "utf8").trim();
