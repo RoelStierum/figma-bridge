@@ -312,7 +312,17 @@ async function upsertScreens(page: PageNode, order: Map<string, number>): Promis
     .sort((a, b) => rank(a) - rank(b));
   if (!full.length) return 0;
 
-  const screens = (await syncPage(SCREENS_PAGE, true))!;
+  // The Starter plan allows three pages: then the screens go on the components page, below the sections.
+  let screens: PageNode;
+  let top = 0;
+  try {
+    screens = (await syncPage(SCREENS_PAGE, true))!;
+  } catch (err) {
+    if (!/pages|upgrade|plan/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    screens = page;
+    const sections = page.children.filter((n) => n.type === "SECTION");
+    top = Math.max(0, ...sections.map((s) => s.y + s.height)) + SCREEN_GAP * 2;
+  }
   const frames = new Map(
     screens.children
       .filter((n): n is FrameNode => n.type === "FRAME" && n.getPluginData(KEY.screen) !== "")
@@ -338,7 +348,7 @@ async function upsertScreens(page: PageNode, order: Map<string, number>): Promis
   const rowWidth = SCREENS_PER_ROW * (Math.max(...placed.map((f) => f.width)) + SCREEN_GAP);
   gridLayout(placed, SCREEN_GAP, rowWidth).forEach(({ x, y }, i) => {
     placed[i].x = x;
-    placed[i].y = y;
+    placed[i].y = top + y;
   });
   return placed.length;
 }
