@@ -125,8 +125,31 @@ async function buildText(layer: Layer, build: Build): Promise<TextNode> {
   return node;
 }
 
-/** Creates one layer and its children; coordinates in the JSON are absolute, so children subtract the parent's. */
-async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin: Vector, build: Build) {
+/**
+ * A browser line box is taller than the glyphs, and Inter is often wider than the page's font: a fixed-width box
+ * would wrap one line of text into two. Single-line text sizes to its content, anchored like the source alignment.
+ */
+function fitText(node: TextNode, box: { x: number; y: number; width: number; height: number }) {
+  const line =
+    node.lineHeight !== figma.mixed && node.lineHeight.unit === "PIXELS"
+      ? node.lineHeight.value
+      : (node.fontSize === figma.mixed ? 14 : node.fontSize) * 1.4;
+  if (node.characters.includes("\n") || box.height > line * 1.6) {
+    node.textAutoResize = "HEIGHT";
+    return;
+  }
+  node.textAutoResize = "WIDTH_AND_HEIGHT";
+  const slack = box.width - node.width;
+  const align = node.textAlignHorizontal;
+  node.x = box.x + (align === "CENTER" ? slack / 2 : align === "RIGHT" ? slack : 0);
+  node.y = box.y + (box.height - node.height) / 2;
+}
+
+/**
+ * Creates one layer and its children. html-to-figma (with frames) gives child coordinates relative to their
+ * parent; only the top level is shifted by `offset` so the tree starts at 0,0.
+ */
+async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset: Vector, build: Build) {
   let node: SceneNode;
   if (layer.type === "TEXT") node = await buildText(layer, build);
   else if (layer.type === "RECTANGLE") node = figma.createRectangle();
@@ -141,22 +164,24 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin
   parent.appendChild(node);
   copyCommon(node, layer, build);
   recordSolids(node, layer, build);
-  const x = num(layer.x) ?? origin.x;
-  const y = num(layer.y) ?? origin.y;
-  node.x = x - origin.x;
-  node.y = y - origin.y;
-  const width = Math.max(num(layer.width) ?? 1, 0.01);
-  const height = Math.max(num(layer.height) ?? 1, 0.01);
-  if ("resize" in node) node.resize(width, height);
-  if (node.type === "TEXT") node.textAutoResize = "HEIGHT";
+  const box = {
+    x: (num(layer.x) ?? 0) - offset.x,
+    y: (num(layer.y) ?? 0) - offset.y,
+    width: Math.max(num(layer.width) ?? 1, 0.01),
+    height: Math.max(num(layer.height) ?? 1, 0.01),
+  };
+  node.x = box.x;
+  node.y = box.y;
+  if ("resize" in node) node.resize(box.width, box.height);
+  if (node.type === "TEXT") fitText(node, box);
   build.created++;
 
   if (layer.children?.length && "appendChild" in node) {
-    for (const child of layer.children) await buildLayer(child, node, { x, y }, build);
+    for (const child of layer.children) await buildLayer(child, node, { x: 0, y: 0 }, build);
   }
 }
 
-/** The top-left corner and size of the layers' bounding box (layer coordinates are absolute). */
+/** The top-left corner and size of the top-level layers' bounding box. */
 export function layerBounds(layers: readonly Layer[]) {
   const x = Math.min(...layers.map((l) => num(l.x) ?? 0));
   const y = Math.min(...layers.map((l) => num(l.y) ?? 0));

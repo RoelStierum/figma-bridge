@@ -181,6 +181,8 @@ function sectionFor(page: PageNode, category: string): SectionNode {
   if (found) return found;
   const section = figma.createSection();
   section.name = category;
+  // a light neutral backdrop: components with transparent backgrounds and dark text stay readable
+  section.fills = [{ type: "SOLID", color: { r: 0.96, g: 0.96, b: 0.97 } }];
   section.setPluginData(KEY.category, category);
   page.appendChild(section);
   const right = Math.max(0, ...sections.map((s) => s.x + s.width + GAP * 2));
@@ -224,7 +226,7 @@ function ownerOf(page: PageNode, title: string): ComponentSetNode | ComponentNod
 export async function syncStorybook(input: SyncInput, ctx: OpContext) {
   const { payload } = input;
   const page = await syncPage(input.page, !input.dryRun);
-  const plan = planSync(payload, page ? existingVariants(page) : []);
+  const plan = planSync(payload, page ? existingVariants(page) : [], input.force);
   const summary = {
     created: plan.create.length,
     updated: plan.update.length,
