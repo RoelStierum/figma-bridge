@@ -19,8 +19,12 @@ export type Capture =
   | { kind: "svg"; svg: string; width: number; height: number }
   | { kind: "empty" };
 
+/** An image's bytes as Figma can take them: SVG as markup, PNG/JPEG/GIF as base64. */
+export type ImageBytes = { mime: string; data: string; bytes: number } | { error: string };
+
 export interface PageHelpers {
   ready(): Promise<void>;
+  images(urls: string[]): Promise<Record<string, ImageBytes>>;
   storyMeta(storyId: string): Promise<StoryMeta>;
   themes(globalName: string): ThemeInfo;
   setArgs(storyId: string, args: Record<string, unknown>): Promise<void>;
@@ -341,8 +345,58 @@ export function installHelpers() {
       await sleep(50);
     }
     await document.fonts.ready;
+    // an <img> without a set size has no box until it loads, and html-to-figma skips boxes without size
+    await Promise.all(
+      [...document.images]
+        .filter((img) => !img.complete)
+        .map((img) => Promise.race([img.decode().catch(() => {}), sleep(5000)])),
+    );
     await frame();
     await frame();
+  }
+
+  const toBase64 = (bytes: Uint8Array) => {
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  /**
+   * The format from the file's first bytes: servers often send images as application/octet-stream. Figma's
+   * createImage takes PNG, JPEG and GIF, so only those three (and SVG) are recognised.
+   */
+  const sniff = (bytes: Uint8Array) => {
+    const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
+    if (starts(0x89, 0x50, 0x4e, 0x47)) return "image/png";
+    if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";
+    if (starts(0x47, 0x49, 0x46, 0x38)) return "image/gif";
+    const head = new TextDecoder().decode(bytes.subarray(0, 512)).trimStart();
+    if (head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg"))) return "image/svg+xml";
+    return "";
+  };
+  async function imageBytes(url: string): Promise<ImageBytes> {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      let bytes = new Uint8Array(await res.arrayBuffer());
+      let mime = sniff(bytes);
+      if (mime === "image/svg+xml") return { mime, data: new TextDecoder().decode(bytes), bytes: bytes.length };
+      if (!mime) {
+        // WebP, AVIF and the like: Figma cannot take them, so redraw what the browser decoded as PNG
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+        const png = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("could not redraw as PNG"))), "image/png"),
+        );
+        bytes = new Uint8Array(await png.arrayBuffer());
+        mime = "image/png";
+      }
+      return { mime, data: toBase64(bytes), bytes: bytes.length };
+    } catch (err) {
+      return { error: (err as Error).message ?? String(err) };
+    }
   }
 
   async function update(changed: boolean, emit: () => void) {
@@ -375,6 +429,12 @@ export function installHelpers() {
 
   window.__figmaBridge = {
     ready,
+
+    async images(urls) {
+      const out: Record<string, ImageBytes> = {};
+      for (const url of urls) out[url] = await imageBytes(url);
+      return out;
+    },
 
     async storyMeta(storyId) {
       const story = await store().loadStory({ storyId });
