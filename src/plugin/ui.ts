@@ -67,10 +67,7 @@ function connect() {
       return;
     }
     const request = RequestFrame.safeParse(message);
-    if (request.success) {
-      $("last").textContent = `${request.data.type} · ${new Date().toLocaleTimeString()}`;
-      toCode({ kind: "request", frame: request.data });
-    }
+    if (request.success) toCode({ kind: "request", frame: request.data });
   };
 
   ws.onclose = (event) => {
@@ -98,6 +95,9 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
       editorType = message.editorType;
       $("file").textContent = fileName;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "file", fileName }));
+      break;
+    case "last":
+      $("last").textContent = message.text;
       break;
     case "layout":
       document.body.classList.toggle("compact", message.compact);

@@ -110,11 +110,21 @@
       .dot[data-state="disconnected"] {
         background: var(--error);
       }
+      html,
+      body {
+        overflow-x: hidden;
+      }
       dl {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         gap: 10px 12px;
         margin: 0 0 12px;
+      }
+      dl > div {
+        min-width: 0;
+      }
+      dl > .wide {
+        grid-column: 1 / -1;
       }
       dd {
         margin: 2px 0 0;
@@ -182,7 +192,7 @@
           <dt class="label">Server</dt>
           <dd>localhost:3055</dd>
         </div>
-        <div>
+        <div class="wide">
           <dt class="label">Last action</dt>
           <dd id="last">–</dd>
         </div>

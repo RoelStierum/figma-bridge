@@ -10,6 +10,7 @@ import * as variables from "./handlers/variables.js";
 import type { CodeToUi, ConnectionState, OpContext, UiToCode } from "./messages.js";
 
 const TOKEN_KEY = "figma-bridge:token";
+const LAST_KEY = "figma-bridge:last-action";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const handlers: Record<OpName, (input: any, ctx: OpContext) => Promise<unknown>> = {
@@ -124,6 +125,9 @@ figma.showUI(__html__, { ...(compact ? STRIP : FULL), title: "figma-bridge · ke
 figma.root.setRelaunchData({ connect: "Let your AI tool read and edit this file" });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
 post({ kind: "layout", compact });
+void figma.clientStorage.getAsync(LAST_KEY).then((last) => {
+  if (typeof last === "string") post({ kind: "last", text: last });
+});
 
 function onState(state: ConnectionState) {
   if (state === "replaced") figma.closePlugin("figma-bridge moved to another Figma file");
@@ -139,9 +143,15 @@ figma.ui.onmessage = async (message: UiToCode) => {
     case "token:set":
       await figma.clientStorage.setAsync(TOKEN_KEY, message.token);
       break;
-    case "request":
-      post({ kind: "frame", frame: await handle(message.frame) });
+    case "request": {
+      const frame = await handle(message.frame);
+      post({ kind: "frame", frame });
+      // kept in clientStorage so the window still shows it after Figma restarts the plugin
+      const last = `${message.frame.type}${frame.ok ? "" : " (failed)"} · ${new Date().toLocaleTimeString()}`;
+      post({ kind: "last", text: last });
+      await figma.clientStorage.setAsync(LAST_KEY, last);
       break;
+    }
     case "state":
       onState(message.state);
       break;
