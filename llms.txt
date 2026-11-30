@@ -16,5 +16,13 @@
 
 - bridge_status: whether the plugin is connected and to which file
 - pair_plugin: pair the plugin using the code it shows
+- get_document_info: file name, current page and every page
 - get_selection: the selected nodes on the current page
+- get_node: one node with styles and children to a chosen depth
+- find_nodes: search by name, type or pluginData on the page or the whole file
 - export_node_image: a node as PNG image or SVG markup
+- create_frame, create_text, create_rectangle, create_ellipse, create_svg_node: create nodes (hex colors; default placement is the current page, centred in the viewport)
+- set_auto_layout, set_fills, set_strokes, set_effects, set_corner_radius: style nodes (solid and linear-gradient paints, shadows, blurs, radii)
+- resize, move, rename, reparent, delete_node: layout and structure
+- import_layer_tree: build nodes from @builder.io/html-to-figma output
+- batch: run many operations in one round trip; name results with ref and use them later as @ref in id/parent

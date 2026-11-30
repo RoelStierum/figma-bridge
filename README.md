@@ -76,21 +76,41 @@ The agent calls `get_selection`, then `export_node_image`, and looks at the imag
 
 ## What's inside
 
-| Tool                | Does                                                             |
-| ------------------- | ---------------------------------------------------------------- |
-| `bridge_status`     | Whether the plugin is connected, and to which file               |
-| `pair_plugin`       | Pair the plugin using the code it shows (once per machine)       |
-| `get_selection`     | The selected nodes on the current page                           |
-| `export_node_image` | A node as PNG (returned as an image the agent can see) or as SVG |
+| Tool                                                           | Does                                                             |
+| -------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `bridge_status`                                                | Whether the plugin is connected, and to which file               |
+| `pair_plugin`                                                  | Pair the plugin using the code it shows (once per machine)       |
+| `get_document_info`                                            | File name, current page and every page                           |
+| `get_selection`                                                | The selected nodes on the current page                           |
+| `get_node`                                                     | One node with its styles and children, to a chosen depth         |
+| `find_nodes`                                                   | Search by name, type or pluginData on the page or the whole file |
+| `export_node_image`                                            | A node as PNG (returned as an image the agent can see) or as SVG |
+| `create_frame`                                                 | A frame, optionally with auto layout                             |
+| `create_text`                                                  | A text layer; falls back to Inter when a font is missing         |
+| `create_rectangle`, `create_ellipse`, `create_svg_node`        | Shapes and SVG markup                                            |
+| `set_auto_layout`                                              | Direction, gap, padding, alignment, wrap and hug/fill sizing     |
+| `set_fills`, `set_strokes`, `set_effects`, `set_corner_radius` | Hex colors, linear gradients, shadows, blurs, radii              |
+| `resize`, `move`, `rename`, `reparent`, `delete_node`          | Layout and structure                                             |
+| `import_layer_tree`                                            | Build nodes from `@builder.io/html-to-figma` output              |
+| `batch`                                                        | Many operations in one round trip, with named refs               |
+
+Colors are hex (`#1E3A8A`, `#1E3A8A80`). New nodes go to the current page, centred in the viewport, unless you pass `parent`, `x` or `y`. In a `batch`, name a result with `ref` and use it later as `@ref`:
+
+```json
+{
+  "operations": [
+    {
+      "op": "create_frame",
+      "ref": "card",
+      "args": { "width": 320, "height": 120, "autoLayout": { "direction": "vertical", "gap": 8, "padding": 16 } }
+    },
+    { "op": "create_text", "args": { "parent": "@card", "text": "Line 2", "fontStyle": "Bold", "fontSize": 18 } }
+  ]
+}
+```
 
 **Roadmap**
 
-- **M2, create and edit:**
-  - read tools: `get_node`, `find_nodes`
-  - create tools: `create_frame`, `create_text`, `create_rectangle`, `create_ellipse`, `create_svg_node`
-  - style tools: `set_auto_layout`, `set_fills`, `set_strokes`, `set_effects`, `set_corner_radius`
-  - layout tools: `resize`, `move`, `rename`, `reparent`, `delete_node`
-  - `import_layer_tree` and `batch`, which runs many operations in one round trip
 - **M3, components and variables:** components, variants, component properties, instances, variable collections, and binding variables to fills and strokes.
 - **M4, Storybook sync:** a Playwright export of any Storybook 8+, converted to Figma layers with `@builder.io/html-to-figma`.
   - Each component's `select`, `radio` and `boolean` argTypes become variants.
