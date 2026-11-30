@@ -346,6 +346,12 @@ export async function replaceText(node: TextNode, text: string) {
   await Promise.all((fonts.length ? fonts : [node.fontName as FontName]).map((f) => figma.loadFontAsync(f)));
   const before = node.width;
   node.characters = text;
+  // the layer is named after its text (a "Save changes" button's label, not the component's own "Start Line 2")
+  try {
+    node.name = text.slice(0, 60);
+  } catch {
+    // a layer name Figma does not accept as an override
+  }
   if (node.textAutoResize !== "HEIGHT" || !text.includes("\n")) {
     if (node.textAutoResize === "NONE" || node.textAutoResize === "TRUNCATE") node.textAutoResize = "WIDTH_AND_HEIGHT";
     if (node.textAutoResize === "HEIGHT" && node.height > (node.fontSize === figma.mixed ? 14 : node.fontSize) * 2) {
