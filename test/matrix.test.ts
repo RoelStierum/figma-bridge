@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colorTuples, solidPaints } from "../src/export/colors.js";
+import { radii, solidPaints, tuples } from "../src/export/colors.js";
 import { cartesian, dimensions, otherValue, planMatrix, variantProps, type ArgType } from "../src/export/matrix.js";
 
 const select = (options: unknown[]): ArgType => ({ control: { type: "select" }, options });
@@ -131,22 +131,22 @@ describe("colors", () => {
 
   it("lists solid paints depth-first, fills before strokes, with their place in the tree", () => {
     expect(solidPaints(layers)).toEqual([
-      { key: "0:f0", color: "#FF0000" },
-      { key: "0/0:f1", color: "#0000FF80" },
-      { key: "0/0:s0", color: "#000000" },
+      { key: "0:f0", value: "#FF0000" },
+      { key: "0/0:f1", value: "#0000FF80" },
+      { key: "0/0:s0", value: "#000000" },
     ]);
   });
 
   it("pairs each paint with the paint at the same place in the other themes", () => {
     const light = [
-      { key: "0:f0", color: "#111111" },
-      { key: "0/0:f0", color: "#222222" },
+      { key: "0:f0", value: "#111111" },
+      { key: "0/0:f0", value: "#222222" },
     ];
     const dark = [
-      { key: "0:f0", color: "#EEEEEE" },
-      { key: "0/0:f0", color: "#DDDDDD" },
+      { key: "0:f0", value: "#EEEEEE" },
+      { key: "0/0:f0", value: "#DDDDDD" },
     ];
-    expect(colorTuples([light, dark])).toEqual([
+    expect(tuples([light, dark])).toEqual([
       ["#111111", "#EEEEEE"],
       ["#222222", "#DDDDDD"],
     ]);
@@ -154,13 +154,44 @@ describe("colors", () => {
 
   it("gives null for a paint a theme moved or dropped, and keeps the rest", () => {
     const light = [
-      { key: "0:f0", color: "#111111" },
-      { key: "0/0:s0", color: "#222222" },
+      { key: "0:f0", value: "#111111" },
+      { key: "0/0:s0", value: "#222222" },
     ];
     const outlined = [
-      { key: "0:f0", color: "#EEEEEE" },
-      { key: "0/1:s0", color: "#DDDDDD" },
+      { key: "0:f0", value: "#EEEEEE" },
+      { key: "0/1:s0", value: "#DDDDDD" },
     ];
-    expect(colorTuples([light, outlined])).toEqual([["#111111", "#EEEEEE"], null]);
+    expect(tuples([light, outlined])).toEqual([["#111111", "#EEEEEE"], null]);
+  });
+});
+
+describe("radii", () => {
+  it("lists every radius field a layer sets, depth-first, in a fixed field order", () => {
+    const layers = [
+      { cornerRadius: 4, children: [{ bottomLeftRadius: 2, topLeftRadius: 2 }, { fills: [] }] },
+      { topRightRadius: 0 },
+    ];
+    expect(radii(layers)).toEqual([
+      { key: "0:cornerRadius", value: 4 },
+      { key: "0/0:topLeftRadius", value: 2 },
+      { key: "0/0:bottomLeftRadius", value: 2 },
+      { key: "1:topRightRadius", value: 0 },
+    ]);
+  });
+
+  it("pairs radii across themes like colors", () => {
+    const gibas = radii([{ cornerRadius: 2 }]);
+    const halter = radii([{ cornerRadius: 4 }]);
+    expect(tuples([gibas, halter])).toEqual([[2, 4]]);
+  });
+});
+
+describe("slot paths", () => {
+  it("do not pair a paint with a different kind of layer that a theme put at the same place", () => {
+    const solid = (hex: number) => ({ type: "SOLID", color: { r: hex, g: hex, b: hex } });
+    const light = [{ type: "FRAME", children: [{ type: "RECTANGLE", fills: [solid(0)] }] }];
+    const restructured = [{ type: "FRAME", children: [{ type: "TEXT", fills: [solid(1)] }] }];
+    expect(tuples([solidPaints(light), solidPaints(restructured)])).toEqual([null]);
+    expect(tuples([solidPaints(light), solidPaints(light)])).toEqual([["#000000", "#000000"]]);
   });
 });

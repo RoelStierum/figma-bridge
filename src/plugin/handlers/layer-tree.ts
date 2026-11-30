@@ -1,20 +1,10 @@
+import { RADIUS_FIELDS, type RadiusField } from "../../export/format.js";
+import { fontStyle, kindFallback } from "../../shared/fonts.js";
 import type { Layer, OpInput } from "../../shared/ops.js";
 import { BridgeError } from "../../shared/protocol.js";
 import type { OpContext } from "../messages.js";
 import { loadFont } from "./nodes.js";
 import { requireContainer, summarize } from "./read.js";
-
-const WEIGHTS: Record<string, string> = {
-  "100": "Thin",
-  "200": "Extra Light",
-  "300": "Light",
-  "400": "Regular",
-  "500": "Medium",
-  "600": "Semi Bold",
-  "700": "Bold",
-  "800": "Extra Bold",
-  "900": "Black",
-};
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -41,14 +31,26 @@ export interface SolidSlot {
   index: number;
 }
 
+/** Where a corner radius of the layer JSON ended up, in the export's radiusTuples order. */
+export interface RadiusSlot {
+  node: SceneNode;
+  field: RadiusField;
+}
+
 export interface Build {
   created: number;
   fallbacks: Set<string>;
   skipped: number;
   solids: SolidSlot[];
+  radii: RadiusSlot[];
 }
 
-export const newBuild = (): Build => ({ created: 0, fallbacks: new Set(), skipped: 0, solids: [] });
+export const newBuild = (): Build => ({ created: 0, fallbacks: new Set(), skipped: 0, solids: [], radii: [] });
+
+/** Records every radius field the layer sets, in RADIUS_FIELDS order, like the export's radiusTuples. */
+function recordRadii(node: SceneNode, layer: Layer, build: Build) {
+  for (const field of RADIUS_FIELDS) if (num(layer[field]) !== undefined) build.radii.push({ node, field });
+}
 
 /** Records every SOLID paint by its index after IMAGE paints are dropped, depth-first, fills before strokes. */
 function recordSolids(node: SceneNode, layer: Layer, build: Build) {
@@ -84,7 +86,12 @@ function copyCommon(node: SceneNode, layer: Layer, build: Build) {
   }
   if ("strokes" in node) {
     const strokes = paints(layer.strokes);
-    if (strokes) attempt(() => (node.strokes = strokes));
+    // strokes come from CSS borders, which sit inside the box; Figma's default CENTER would grow it by half
+    if (strokes)
+      attempt(() => {
+        node.strokes = strokes;
+        if (strokes.length) node.strokeAlign = "INSIDE";
+      });
     const weight = num(layer.strokeWeight);
     if (weight !== undefined) node.strokeWeight = weight;
   }
@@ -103,9 +110,9 @@ function copyCommon(node: SceneNode, layer: Layer, build: Build) {
 
 async function buildText(layer: Layer, build: Build): Promise<TextNode> {
   const family = firstFamily(layer.fontFamily);
-  const style = WEIGHTS[String(layer.fontWeight ?? "400")] ?? "Regular";
-  const { font, fellBack } = await loadFont(family, style);
-  if (fellBack) build.fallbacks.add(`${family} ${style}`);
+  const style = fontStyle(layer.fontWeight, layer.italic);
+  const { font, fellBack } = await loadFont(family, style, kindFallback(layer.fontStack ?? layer.fontFamily));
+  if (fellBack) build.fallbacks.add(`${family} ${style} -> ${font.family} ${font.style}`);
   const node = figma.createText();
   node.fontName = font;
   node.characters = typeof layer.characters === "string" ? layer.characters : "";
@@ -164,6 +171,7 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset
   parent.appendChild(node);
   copyCommon(node, layer, build);
   recordSolids(node, layer, build);
+  recordRadii(node, layer, build);
   const box = {
     x: (num(layer.x) ?? 0) - offset.x,
     y: (num(layer.y) ?? 0) - offset.y,

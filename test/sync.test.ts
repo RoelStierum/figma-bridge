@@ -93,6 +93,37 @@ describe("fromExport", () => {
     ]);
   });
 
+  it("keeps px radius tokens as numbers, and only radius tokens", () => {
+    expect(payload.radii).toEqual([{ name: "radius-control", values: [4, 4] }]);
+    const withSpacing = fromExport({
+      ...exportFile,
+      tokens: {
+        ...exportFile.tokens,
+        values: { "--spacing-2": { light: "8px", dark: "8px" }, "--radius-chip": { light: "2px", dark: "4px" } },
+      },
+    });
+    expect(withSpacing.radii).toEqual([{ name: "radius-chip", values: [2, 4] }]);
+  });
+
+  it("matches a token used at a uniform opacity or rounded by color-mix, but not a different color", () => {
+    const match = tokenIndex<string>([{ name: "color-overlay", values: ["#18181B", "#000000", "#1A2A3A"] }]);
+    expect(match(["#19191B66", "#00000066", "#192A3966"])).toBe("color-overlay");
+    expect(match(["#18181B", "#000000", "#1A2A3A"])).toBe("color-overlay");
+    expect(match(["#19191B66", "#00000040", "#192A3966"])).toBeUndefined();
+    expect(match(["#1C1C1F", "#000000", "#1A2A3A"])).toBeUndefined();
+  });
+
+  it("matches radius tuples like color tuples", () => {
+    const match = tokenIndex<number>([
+      { name: "radius-chip", values: [2, 4] },
+      { name: "radius-control", values: [4, 6] },
+    ]);
+    expect(match([4, 6])).toBe("radius-control");
+    expect(match([2.004, 4])).toBe("radius-chip");
+    expect(match([4, 4])).toBeUndefined();
+    expect(match(null)).toBeUndefined();
+  });
+
   it("maps variants with a stable key and picks layers or svg by kind", () => {
     const [button, spinner] = payload.components;
     expect(button.variants[0]).toMatchObject({ variantKey: "loading=false, size=small", svg: undefined });

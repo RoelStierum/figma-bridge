@@ -12,6 +12,7 @@
         --color-error: #dc2626;
         --color-text: #ffffff;
         --radius-chip: 4px;
+        --radius-control: 0.25rem;
       }
       [data-theme="dark"] {
         --color-info: oklch(0.75 0.12 250);
@@ -45,6 +46,35 @@
         top: 80px;
         width: 240px;
         padding: 16px;
+        background: #ffffff;
+        border: 1px solid #71717a;
+      }
+      .btn {
+        display: inline-flex;
+        gap: 4px;
+        padding: 4px 12px;
+        border-radius: var(--radius-control);
+        background: var(--color-info);
+        color: var(--color-text);
+        font:
+          600 12px system-ui,
+          sans-serif;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+      .spinner {
+        width: 12px;
+        height: 12px;
+        border: 2px solid currentColor;
+        border-radius: 50%;
+      }
+      /* a zero-height dialog wrapper around a fixed panel, like many dialog libraries render */
+      .played-panel {
+        position: fixed;
+        left: 300px;
+        top: 200px;
+        width: 200px;
+        padding: 12px;
         background: #ffffff;
         border: 1px solid #71717a;
       }
@@ -88,6 +118,39 @@
           render: () =>
             `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="12" fill="#1e3a8a"/></svg>`,
         },
+        "example-button--default": {
+          title: "Example/Button",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () => `<button class="btn"><span>Save</span></button>`,
+        },
+        "example-button--loading": {
+          title: "Example/Button",
+          name: "Loading",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<button class="btn"><span class="spinner"></span><span style="opacity: 0">Save</span></button>`,
+        },
+        "overlays-dialog--played": {
+          title: "Overlays/Dialog",
+          name: "Played",
+          argTypes: {},
+          initialArgs: {},
+          render: () => `<button class="btn">Reset</button>`,
+          // opens the dialog, "checks" it and closes it again, so the final state is just the trigger
+          play: async (root) => {
+            await new Promise((r) => setTimeout(r, 20));
+            const wrapper = document.createElement("div");
+            wrapper.setAttribute("role", "dialog");
+            root.appendChild(wrapper);
+            await new Promise((r) => setTimeout(r, 10));
+            wrapper.innerHTML = `<div class="played-panel">Confirm reset?</div>`;
+            await new Promise((r) => setTimeout(r, 30));
+            wrapper.remove();
+          },
+        },
         "overlays-dialog--open": {
           title: "Overlays/Dialog",
           name: "Open",
@@ -108,7 +171,14 @@
       const story = stories[storyId];
       const listeners = {};
       let args = { ...story.initialArgs };
-      let globals = { theme: "light" };
+      // `globals=theme:dark` in the URL, as Storybook accepts it
+      const urlGlobals = Object.fromEntries(
+        (new URLSearchParams(location.search).get("globals") ?? "")
+          .split(";")
+          .filter(Boolean)
+          .map((pair) => pair.split(":")),
+      );
+      let globals = { theme: "light", ...urlGlobals };
 
       const channel = {
         on: (event, fn) => (listeners[event] ??= []).push(fn),
@@ -134,10 +204,15 @@
 
       function render() {
         preview.currentRender = { phase: "rendering" };
-        setTimeout(() => {
+        setTimeout(async () => {
           document.documentElement.dataset.theme = globals.theme;
           document.querySelectorAll(".dialog").forEach((el) => el.remove());
-          document.getElementById("storybook-root").innerHTML = story.render(args);
+          const root = document.getElementById("storybook-root");
+          root.innerHTML = story.render(args);
+          if (story.play) {
+            preview.currentRender = { phase: "playing" };
+            await story.play(root);
+          }
           preview.currentRender = { phase: "finished" };
           (listeners.storyRendered ?? []).forEach((fn) => fn(storyId));
         }, 20);

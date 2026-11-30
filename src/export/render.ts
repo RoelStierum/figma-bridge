@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import htmlToFigmaScript from "@builder.io/html-to-figma/browser?raw";
 import { chromium, type Browser, type Page } from "playwright";
-import { colorTuples, solidPaints } from "./colors.js";
+import { radii, solidPaints, tuples } from "./colors.js";
 import { EXPORT_VERSION, ExportFile, type Component, type Variant } from "./format.js";
 import { DEFAULT_CAP, otherValue, planMatrix, variantProps, type ArgType, type ArgValue } from "./matrix.js";
 import { installHelpers, type Capture } from "./page.js";
@@ -96,20 +96,29 @@ async function launch(channel?: string): Promise<Browser> {
   }
 }
 
-async function openStory(page: Page, base: string, storyId: string) {
+/** The helpers run as init scripts, so they watch the story from its first render (play functions included). */
+async function preparePage(page: Page) {
+  // init scripts run inside a function, so the bundle's top-level `var htmlToFigma` would stay local
+  await page.addInitScript({ content: `${htmlToFigmaScript};window.htmlToFigma = htmlToFigma;` });
+  await page.addInitScript(installHelpers);
+}
+
+async function openStory(page: Page, base: string, storyId: string, globals?: Record<string, string>) {
   const url = new URL("iframe.html", base);
   url.searchParams.set("id", storyId);
   url.searchParams.set("viewMode", "story");
+  if (globals) {
+    const value = Object.entries(globals).map(([k, v]) => `${k}:${v}`);
+    url.searchParams.set("globals", value.join(";"));
+  }
   await page.goto(url.toString(), { waitUntil: "load" });
-  await page.addScriptTag({ content: htmlToFigmaScript });
-  await page.evaluate(installHelpers);
   await page.evaluate(() => window.__figmaBridge.ready());
 }
 
 function toVariant(
   capture: Capture,
   base: { storyId: string; storyName: string; props: Record<string, string>; args: Record<string, ArgValue> },
-  colorTuples?: (string[] | null)[],
+  themed?: Pick<Variant, "colorTuples" | "radiusTuples">,
 ): Variant | undefined {
   if (capture.kind === "empty") return undefined;
   const content = capture.kind === "svg" ? capture.svg : JSON.stringify(capture.layers);
@@ -117,10 +126,10 @@ function toVariant(
     ...base,
     kind: capture.kind,
     ...(capture.kind === "svg" ? { svg: capture.svg } : { layers: capture.layers }),
-    ...(colorTuples ? { colorTuples } : {}),
+    ...themed,
     width: capture.width,
     height: capture.height,
-    hash: sha256(content + JSON.stringify(colorTuples ?? null)),
+    hash: sha256(content + JSON.stringify(themed ?? null)),
   };
 }
 
@@ -181,7 +190,11 @@ async function exportComponent(page: Page, base: string, job: Job, themes: Theme
       if (target.storyId !== first.id || component.source === "stories") await openStory(page, base, target.storyId);
       const captures: Capture[] = [];
       for (const theme of themeValues) {
-        if (theme && themes.global)
+        const first = captures[0];
+        // a dialog captured during the play function only reappears when the story (and its play) runs again
+        if (theme && themes.global && first?.kind === "layers" && first.during === "play")
+          await openStory(page, base, target.storyId, { [themes.global]: theme });
+        else if (theme && themes.global)
           await page.evaluate((g) => window.__figmaBridge.setGlobals(g), { [themes.global]: theme });
         if (Object.keys(target.args).length)
           await page.evaluate((a) => window.__figmaBridge.setArgs(a.id, a.args), {
@@ -191,11 +204,15 @@ async function exportComponent(page: Page, base: string, job: Job, themes: Theme
         captures.push(await page.evaluate(() => window.__figmaBridge.capture()));
       }
       const [main] = captures;
-      const tuples =
+      const layersOf = (c: Capture) => (c.kind === "layers" ? c.layers : []);
+      const themed =
         captures.length > 1 && main.kind === "layers"
-          ? colorTuples(captures.map((c) => (c.kind === "layers" ? solidPaints(c.layers) : [])))
+          ? {
+              colorTuples: tuples(captures.map((c) => solidPaints(layersOf(c)))),
+              radiusTuples: tuples(captures.map((c) => radii(layersOf(c)))),
+            }
           : undefined;
-      const variant = toVariant(main, target, tuples);
+      const variant = toVariant(main, target, themed);
       if (variant) component.variants.push(variant);
       else report.skipped.push({ id: target.storyId, reason: "rendered nothing" });
     } catch (err) {
@@ -243,7 +260,9 @@ export async function exportStorybook(opts: ExportOptions): Promise<ExportFile> 
           viewport: { width: 1280, height: 800 },
           httpCredentials: credentials(opts.auth),
         });
-        return context.newPage();
+        const page = await context.newPage();
+        await preparePage(page);
+        return page;
       }),
     );
 

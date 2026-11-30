@@ -101,14 +101,22 @@ export function applyAutoLayout(node: SceneNode, layout: AutoLayout) {
 
 const fontCache = new Map<string, Promise<{ font: FontName; fellBack: boolean }>>();
 
-/** Loads the requested font, else Inter in the same style, else Inter Regular. Each font loads once. */
-export function loadFont(family: string, style: string): Promise<{ font: FontName; fellBack: boolean }> {
-  const key = `${family}\u0000${style}`;
+/**
+ * Loads the requested font, else `alternate` (a family of the same kind) in that style, else Inter in that style,
+ * else Inter Regular. Each font loads once.
+ */
+export function loadFont(
+  family: string,
+  style: string,
+  alternate?: string,
+): Promise<{ font: FontName; fellBack: boolean }> {
+  const key = `${family}\u0000${style}\u0000${alternate ?? ""}`;
   let loading = fontCache.get(key);
   if (!loading) {
     loading = (async () => {
       const candidates: FontName[] = [
         { family, style },
+        ...(alternate && alternate !== family ? [{ family: alternate, style }] : []),
         { family: "Inter", style },
         { family: "Inter", style: "Regular" },
       ];

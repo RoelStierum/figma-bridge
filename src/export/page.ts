@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Storybook's preview internals are untyped here */
-// Runs inside the Storybook iframe via page.evaluate, so it must not reference anything outside itself.
+// Runs inside the Storybook iframe as an init script, so it must not reference anything outside itself.
 
 export interface StoryMeta {
   title: string;
@@ -14,7 +14,8 @@ export interface ThemeInfo {
 }
 
 export type Capture =
-  | { kind: "layers"; layers: unknown[]; width: number; height: number }
+  /** `during: "play"`: a dialog the play function opened and closed again, captured while it was open. */
+  | { kind: "layers"; layers: unknown[]; width: number; height: number; during?: "play" }
   | { kind: "svg"; svg: string; width: number; height: number }
   | { kind: "empty" };
 
@@ -43,24 +44,25 @@ export function installHelpers() {
   const FAILED = new Set(["errored", "aborted"]);
   const SB_CHROME =
     ".sb-wrapper, .sb-preparing-story, .sb-preparing-docs, .sb-errordisplay, .sb-nopreview, #storybook-docs";
-  const GENERIC_FONTS = new Set([
-    "serif",
-    "sans-serif",
-    "monospace",
-    "cursive",
-    "fantasy",
-    "system-ui",
-    "ui-serif",
-    "ui-sans-serif",
-    "ui-monospace",
-    "ui-rounded",
-    "emoji",
-    "math",
-    "fangsong",
-    "-apple-system",
-    "blinkmacsystemfont",
-  ]);
+  const DIALOG = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  /** Figma has no system fonts of its own: a generic family maps to one Figma ships with. */
+  const FIGMA_FOR_GENERIC: Record<string, string> = {
+    "sans-serif": "Inter",
+    "system-ui": "Inter",
+    "ui-sans-serif": "Inter",
+    "ui-rounded": "Inter",
+    "-apple-system": "Inter",
+    blinkmacsystemfont: "Inter",
+    cursive: "Inter",
+    fantasy: "Inter",
+    serif: "Noto Serif",
+    "ui-serif": "Noto Serif",
+    fangsong: "Noto Serif",
+    monospace: "Roboto Mono",
+    "ui-monospace": "Roboto Mono",
+  };
   const COLOR_FN = /\b(?:oklch|oklab|lab|lch|hwb|color)\([^()]*\)/g;
+  const LENGTH = /^(-?[\d.]+(px|rem|em|pt|pc|in|cm|mm|q|vh|vw|vmin|vmax|ch|ex)|calc\(.*\))$/i;
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // rAF never fires in a background tab, and the export renders in several tabs at once
@@ -72,6 +74,16 @@ export function installHelpers() {
   const preview = () => window.__STORYBOOK_PREVIEW__;
   const store = () => preview()?.storyStoreValue ?? preview()?.storyStore;
   const channel = () => window.__STORYBOOK_ADDONS_CHANNEL__ ?? preview()?.channel;
+
+  // Screenshot tools do the same: with transitions and animations off, every state is its final look at once,
+  // so a dialog captured the moment it opens is not half faded in.
+  const freeze = document.createElement("style");
+  freeze.textContent =
+    "*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}";
+  const ensureFreeze = () => {
+    if (!freeze.isConnected && document.head) document.head.appendChild(freeze);
+  };
+  ensureFreeze();
 
   let renders = 0;
   let listening = false;
@@ -133,19 +145,87 @@ export function installHelpers() {
     }
   };
 
-  const concreteFamily = (stack: string) =>
-    stack
-      .split(",")
-      .map((f) => f.trim().replace(/^["']|["']$/g, ""))
-      .find((f) => f && !GENERIC_FONTS.has(f.toLowerCase()) && !/emoji|symbol/i.test(f));
-
-  const fixFonts = (node: any) => {
-    if (node.type === "TEXT" && typeof node.fontFamily === "string") {
-      const family = concreteFamily(node.fontFamily);
-      if (family) node.fontFamily = family;
-      else delete node.fontFamily;
+  // A family is in use when putting it in front of a generic changes the text width for some generic.
+  const measure = (font: string) => {
+    ctx.font = `72px ${font}`;
+    return ctx.measureText("mmmmmmmmmmlli10WQ@#").width;
+  };
+  const installed = new Map<string, boolean>();
+  const available = (family: string, generic: boolean) => {
+    const name = generic ? family : `"${family.replace(/"/g, "")}"`;
+    let ok = installed.get(name);
+    if (ok === undefined) {
+      ok = ["monospace", "serif", "sans-serif"].some((base) => measure(`${name}, ${base}`) !== measure(base));
+      installed.set(name, ok);
     }
-    node.children?.forEach(fixFonts);
+    return ok;
+  };
+  /** The family the browser actually renders a CSS font stack with, as a Figma family name. */
+  const renderedFamily = (stack: string) => {
+    for (const raw of stack.split(",")) {
+      const family = raw.trim().replace(/^["']|["']$/g, "");
+      if (!family || /emoji|symbol/i.test(family)) continue;
+      const generic = family.toLowerCase() in FIGMA_FOR_GENERIC;
+      if (!available(family, generic)) continue;
+      return generic ? FIGMA_FOR_GENERIC[family.toLowerCase()] : family;
+    }
+    return "Inter";
+  };
+
+  const numericWeight = (w: string) => (w === "bold" ? 700 : w === "normal" ? 400 : Math.round(Number(w)) || 400);
+  const textStyle = (cs: CSSStyleDeclaration) => {
+    const spacing = /^(-?[\d.]+)px$/.exec(cs.letterSpacing);
+    return {
+      fontFamily: renderedFamily(cs.fontFamily),
+      fontStack: cs.fontFamily,
+      fontWeight: numericWeight(cs.fontWeight),
+      // html-to-figma drops the sign and keeps "normal" as nothing; Chrome reports em tracking in px
+      letterSpacing: spacing && Number(spacing[1]) !== 0 ? { unit: "PIXELS", value: Number(spacing[1]) } : undefined,
+      italic: cs.fontStyle === "italic" || cs.fontStyle.startsWith("oblique") ? true : undefined,
+    };
+  };
+
+  /** Text styles keyed like html-to-figma places its TEXT layers: rounded page position plus the text. */
+  const textStyles = (root: Element) => {
+    const styles = new Map<string, ReturnType<typeof textStyle>>();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent?.trim();
+      const parent = node.parentElement;
+      if (!text || !parent) continue;
+      const cs = getComputedStyle(parent);
+      const range = document.createRange();
+      range.selectNode(node);
+      const rect = range.getBoundingClientRect();
+      range.detach();
+      let top = rect.top;
+      const lineHeight = /([\d.]+)px/.exec(cs.lineHeight);
+      if (lineHeight && rect.height < Number(lineHeight[1])) top -= (Number(lineHeight[1]) - rect.height) / 2;
+      styles.set(`${Math.round(rect.left)},${Math.round(top)}|${text.replace(/\s+/g, " ")}`, textStyle(cs));
+    }
+    return styles;
+  };
+
+  const applyTextStyles = (layers: any[], styles: Map<string, ReturnType<typeof textStyle>>, x = 0, y = 0) => {
+    for (const layer of layers) {
+      const ax = x + (layer.x ?? 0);
+      const ay = y + (layer.y ?? 0);
+      if (layer.type === "TEXT") {
+        const style = styles.get(`${ax},${ay}|${layer.characters}`);
+        if (style) Object.assign(layer, style);
+        else if (typeof layer.fontFamily === "string") {
+          layer.fontStack = layer.fontFamily;
+          layer.fontFamily = renderedFamily(layer.fontFamily);
+        }
+      }
+      if (layer.children) applyTextStyles(layer.children, styles, ax, ay);
+    }
+  };
+
+  const effectiveOpacity = (el: Element | null) => {
+    let opacity = 1;
+    for (; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
+    return opacity;
   };
 
   const visible = (el: Element) => {
@@ -153,6 +233,108 @@ export function installHelpers() {
     const rect = el.getBoundingClientRect();
     return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
   };
+
+  // html-to-figma skips display:none and visibility:hidden but not opacity 0 (a loading button's label behind
+  // its spinner). Hiding those for the capture keeps the layout and drops them from the output.
+  const hideTransparent = (root: Element) => {
+    const changed: [HTMLElement, string][] = [];
+    for (const el of root.querySelectorAll<HTMLElement>("*")) {
+      if (el.style && getComputedStyle(el).opacity === "0") {
+        changed.push([el, el.style.visibility]);
+        el.style.visibility = "hidden";
+      }
+    }
+    return () => changed.forEach(([el, value]) => (el.style.visibility = value));
+  };
+
+  // a dialog element is often a zero-height wrapper around positioned content
+  const rendered = (el: Element) => visible(el) || [...el.querySelectorAll("*")].some(visible);
+  const openDialog = () =>
+    [...document.querySelectorAll(DIALOG)].find((el) => effectiveOpacity(el) > 0.99 && rendered(el));
+
+  let capturing = false;
+  function snapshot(): Capture {
+    capturing = true;
+    const hidden = [...document.querySelectorAll<HTMLElement>(SB_CHROME)].map((el) => [el, el.style.display] as const);
+    hidden.forEach(([el]) => (el.style.display = "none"));
+    try {
+      const root = document.querySelector("#storybook-root") ?? document.querySelector("#root");
+      if (!root) return { kind: "empty" };
+      const portals = [...document.body.children].filter(
+        (el) =>
+          el !== root &&
+          !el.matches(SB_CHROME) &&
+          !["SCRIPT", "STYLE", "LINK", "NOSCRIPT", "TEMPLATE"].includes(el.tagName) &&
+          rendered(el),
+      );
+      const only = root.children.length === 1 ? root.firstElementChild : null;
+      if (!portals.length && only?.tagName.toLowerCase() === "svg") {
+        const rect = only.getBoundingClientRect();
+        return { kind: "svg", svg: only.outerHTML, width: Math.round(rect.width), height: Math.round(rect.height) };
+      }
+      const target = portals.length ? document.body : root;
+      const restore = hideTransparent(target);
+      let layers: any[];
+      let styles: ReturnType<typeof textStyles>;
+      try {
+        styles = textStyles(target);
+        const [page] = withRgbComputedStyle(() => window.htmlToFigma.htmlToFigma(target, true));
+        layers = page?.children ?? [];
+      } finally {
+        restore();
+      }
+      if (!layers.length) return { kind: "empty" };
+      applyTextStyles(layers, styles);
+      // An overlay (a portal, or a fixed dialog inside the root) reaches outside the top-level boxes: bound it by
+      // every descendant, clipped to the viewport its backdrop covers. Anything else keeps its own box.
+      const overlay = portals.length > 0 || openDialog() !== undefined;
+      const boxes: { x: number; y: number; r: number; b: number }[] = [];
+      const collect = (list: any[], x: number, y: number, deep: boolean) => {
+        for (const l of list) {
+          const ax = x + (l.x ?? 0);
+          const ay = y + (l.y ?? 0);
+          boxes.push({ x: ax, y: ay, r: ax + (l.width ?? 0), b: ay + (l.height ?? 0) });
+          if (deep && l.children) collect(l.children, ax, ay, deep);
+        }
+      };
+      collect(layers, 0, 0, overlay);
+      const clip = (v: number, max: number) => (overlay ? Math.min(Math.max(v, 0), max) : v);
+      const minX = clip(Math.min(...boxes.map((b) => b.x)), window.innerWidth);
+      const minY = clip(Math.min(...boxes.map((b) => b.y)), window.innerHeight);
+      const right = clip(Math.max(...boxes.map((b) => b.r)), window.innerWidth);
+      const bottom = clip(Math.max(...boxes.map((b) => b.b)), window.innerHeight);
+      for (const layer of layers) {
+        layer.x = (layer.x ?? 0) - minX;
+        layer.y = (layer.y ?? 0) - minY;
+      }
+      return { kind: "layers", layers, width: Math.round(right - minX), height: Math.round(bottom - minY) };
+    } finally {
+      hidden.forEach(([el, display]) => (el.style.display = display));
+      capturing = false;
+    }
+  }
+
+  // Play functions often open a dialog, check it and close it again; the final state is then just the trigger.
+  // Mutation callbacks run before the play function's next step, so the open dialog can be captured in between.
+  // A dialog fills in over several commits (backdrop first, then the panel), so the fullest snapshot wins.
+  const size = (layers: any[]): number => layers.reduce((n, l) => n + 1 + size(l.children ?? []), 0);
+  // Only the first opening counts: plays often reopen the same dialog, and every theme must capture the same moment
+  // for colorTuples to line up.
+  let duringPlay: { capture: Capture; size: number; closed?: boolean } | undefined;
+  const observer = new MutationObserver(() => {
+    ensureFreeze();
+    if (capturing || !document.body || duringPlay?.closed) return;
+    if (!openDialog()) {
+      if (duringPlay) duringPlay.closed = true;
+      return;
+    }
+    const shot = snapshot();
+    // the snapshot's own style changes would otherwise trigger the next callback, and the next snapshot
+    observer.takeRecords();
+    const n = shot.kind === "layers" ? size(shot.layers) : 0;
+    if (n > (duringPlay?.size ?? 0)) duringPlay = { capture: shot, size: n };
+  });
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 
   async function ready() {
     listen();
@@ -172,6 +354,7 @@ export function installHelpers() {
   async function update(changed: boolean, emit: () => void) {
     if (!changed) return;
     const before = renders;
+    duringPlay = undefined;
     emit();
     const deadline = Date.now() + 5000;
     while (renders === before && Date.now() < deadline) await sleep(25);
@@ -180,6 +363,21 @@ export function installHelpers() {
 
   const differs = (current: Record<string, unknown> | undefined, next: Record<string, unknown>) =>
     Object.entries(next).some(([k, v]) => JSON.stringify(current?.[k]) !== JSON.stringify(v));
+
+  const lengthToPx = (() => {
+    let probe: HTMLElement | undefined;
+    return (value: string) => {
+      if (!LENGTH.test(value)) return value;
+      if (!probe) {
+        probe = document.createElement("div");
+        probe.style.cssText = "position:absolute;visibility:hidden;left:0;top:0;height:0";
+        document.body.appendChild(probe);
+      }
+      probe.style.width = value;
+      const px = getComputedStyle(probe).width;
+      return /px$/.test(px) ? px : value;
+    };
+  })();
 
   window.__figmaBridge = {
     ready,
@@ -219,42 +417,9 @@ export function installHelpers() {
     },
 
     capture() {
-      const hidden = [...document.querySelectorAll<HTMLElement>(SB_CHROME)].map(
-        (el) => [el, el.style.display] as const,
-      );
-      hidden.forEach(([el]) => (el.style.display = "none"));
-      try {
-        const root = document.querySelector("#storybook-root") ?? document.querySelector("#root");
-        if (!root) return { kind: "empty" };
-        const portals = [...document.body.children].filter(
-          (el) =>
-            el !== root &&
-            !el.matches(SB_CHROME) &&
-            !["SCRIPT", "STYLE", "LINK", "NOSCRIPT", "TEMPLATE"].includes(el.tagName) &&
-            visible(el),
-        );
-        const only = root.children.length === 1 ? root.firstElementChild : null;
-        if (!portals.length && only?.tagName.toLowerCase() === "svg") {
-          const rect = only.getBoundingClientRect();
-          return { kind: "svg", svg: only.outerHTML, width: Math.round(rect.width), height: Math.round(rect.height) };
-        }
-        const target = portals.length ? document.body : root;
-        const [page] = withRgbComputedStyle(() => window.htmlToFigma.htmlToFigma(target, true));
-        const layers: any[] = page?.children ?? [];
-        if (!layers.length) return { kind: "empty" };
-        const minX = Math.min(...layers.map((l) => l.x ?? 0));
-        const minY = Math.min(...layers.map((l) => l.y ?? 0));
-        const maxX = Math.max(...layers.map((l) => (l.x ?? 0) + (l.width ?? 0)));
-        const maxY = Math.max(...layers.map((l) => (l.y ?? 0) + (l.height ?? 0)));
-        for (const layer of layers) {
-          layer.x = (layer.x ?? 0) - minX;
-          layer.y = (layer.y ?? 0) - minY;
-          fixFonts(layer);
-        }
-        return { kind: "layers", layers, width: Math.round(maxX - minX), height: Math.round(maxY - minY) };
-      } finally {
-        hidden.forEach(([el, display]) => (el.style.display = display));
-      }
+      const shot = duringPlay?.capture;
+      if (shot?.kind === "layers" && !openDialog()) return { ...shot, during: "play" };
+      return snapshot();
     },
 
     tokens(prefixes) {
@@ -279,7 +444,7 @@ export function installHelpers() {
       for (const name of [...names].sort()) {
         if (prefixes.length && !prefixes.some((p) => name.startsWith(p))) continue;
         const value = computed.getPropertyValue(name).trim();
-        if (value) out[name] = isColor(value) ? hex(value) : value;
+        if (value) out[name] = isColor(value) ? hex(value) : lengthToPx(value);
       }
       return out;
     },

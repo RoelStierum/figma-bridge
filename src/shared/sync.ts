@@ -13,6 +13,8 @@ export const SyncVariant = z.object({
   svg: z.string().optional(),
   /** Per solid paint, depth-first, fills before strokes: its hex per theme, or null. */
   colorTuples: z.array(z.array(z.string()).nullable()).optional(),
+  /** Per corner radius field, in the export's order: its px per theme, or null. */
+  radiusTuples: z.array(z.array(z.number()).nullable()).optional(),
   width: z.number().positive(),
   height: z.number().positive(),
   hash: z.string(),
@@ -28,11 +30,14 @@ export const SyncComponent = z.object({
 export type SyncComponent = z.infer<typeof SyncComponent>;
 
 export const SyncToken = z.object({ name: z.string(), values: z.array(z.string()) });
+export const SyncRadius = z.object({ name: z.string(), values: z.array(z.number()) });
 
 export const SyncPayload = z.object({
   themes: z.array(z.string()),
-  /** Color tokens only: hex per theme, in `themes` order. */
+  /** Color tokens: hex per theme, in `themes` order. */
   tokens: z.array(SyncToken),
+  /** Radius tokens: px per theme, in `themes` order. */
+  radii: z.array(SyncRadius).default([]),
   components: z.array(SyncComponent),
 });
 export type SyncPayload = z.infer<typeof SyncPayload>;
@@ -60,7 +65,8 @@ export function normalizeHex(hex: string): string | undefined {
   return `#${h}`;
 }
 
-const tupleKey = (values: readonly string[]) => values.map((v) => normalizeHex(v) ?? v).join("|");
+const tupleKey = (values: readonly (string | number)[]) =>
+  values.map((v) => (typeof v === "number" ? String(Math.round(v * 100) / 100) : (normalizeHex(v) ?? v))).join("|");
 
 /** Variant identity: the props in a fixed order, so reordering argTypes does not create new variants. */
 export function variantKey(props: Record<string, string>): string {
@@ -81,6 +87,16 @@ export function fromExport(json: unknown): SyncPayload {
     .filter((t) => themes.length > 0 && t.values.every(Boolean))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  // only radius tokens: binding any px token by value would tie spacing or sizes to radii by coincidence
+  const radii = Object.entries(values)
+    .filter(([name]) => /radius|rounded/i.test(name))
+    .map(([name, perTheme]) => ({
+      name: name.replace(/^--/, ""),
+      values: themes.map((t) => (/^-?[\d.]+px$/.test(perTheme[t] ?? "") ? Number.parseFloat(perTheme[t]) : NaN)),
+    }))
+    .filter((t) => themes.length > 0 && t.values.every((v) => Number.isFinite(v)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   const components = file.components
     .filter((c) => c.variants.length)
     .map((c) => ({
@@ -96,6 +112,7 @@ export function fromExport(json: unknown): SyncPayload {
           layers: v.kind === "layers" ? v.layers : undefined,
           svg: v.kind === "svg" ? v.svg : undefined,
           colorTuples: v.colorTuples,
+          radiusTuples: v.radiusTuples,
           width: Math.max(v.width, 1),
           height: Math.max(v.height, 1),
           hash: v.hash,
@@ -103,7 +120,7 @@ export function fromExport(json: unknown): SyncPayload {
       }),
     }));
 
-  return SyncPayload.parse({ themes, tokens, components });
+  return SyncPayload.parse({ themes, tokens, radii, components });
 }
 
 /** A variant component already in the file, read from its plugin data. */
@@ -147,14 +164,48 @@ export function planSync(payload: SyncPayload, existing: readonly ExistingVarian
   return plan;
 }
 
-/** Token name whose per-theme colors equal the tuple, or undefined. Tokens are sorted, so ties pick the first name. */
-export function tokenIndex(tokens: SyncPayload["tokens"]): (tuple: readonly string[] | null) => string | undefined {
+/**
+ * Token name whose per-theme values (colors, or px radii) equal the tuple, or undefined.
+ * Tokens are sorted, so ties pick the first name.
+ */
+export function tokenIndex<T extends string | number>(
+  tokens: readonly { name: string; values: readonly T[] }[],
+): (tuple: readonly T[] | null | undefined) => string | undefined {
   const index = new Map<string, string>();
   for (const token of tokens) {
     const key = tupleKey(token.values);
     if (!index.has(key)) index.set(key, token.name);
   }
-  return (tuple) => (tuple ? index.get(tupleKey(tuple)) : undefined);
+  return (tuple) => {
+    if (!tuple) return undefined;
+    return (
+      index.get(tupleKey(tuple)) ??
+      (typeof tuple[0] === "string" ? nearColor(tokens, tuple as unknown as string[]) : undefined)
+    );
+  };
+}
+
+const channels = (hex: string) => {
+  const h = normalizeHex(hex)?.slice(1);
+  if (!h) return undefined;
+  const byte = (i: number) => Number.parseInt(h.slice(i, i + 2), 16);
+  return { rgb: [byte(0), byte(2), byte(4)], alpha: h.length === 8 ? byte(6) : 255 };
+};
+
+/**
+ * A token used at a uniform opacity (`bg-overlay/40`) or mixed by the browser (`color-mix` rounds a channel by
+ * one): its paint matches when every theme's color is within one step per channel and the alpha is the same in
+ * every theme. The bound paint keeps its own opacity.
+ */
+function nearColor(tokens: readonly { name: string; values: readonly (string | number)[] }[], tuple: string[]) {
+  const paint = tuple.map(channels);
+  if (paint.some((c) => !c) || new Set(paint.map((c) => c!.alpha)).size !== 1) return undefined;
+  return tokens.find((token) =>
+    token.values.every((value, i) => {
+      const c = typeof value === "string" ? channels(value) : undefined;
+      return c?.alpha === 255 && c.rgb.every((v, k) => Math.abs(v - paint[i]!.rgb[k]) <= 1);
+    }),
+  )?.name;
 }
 
 export interface Box {
