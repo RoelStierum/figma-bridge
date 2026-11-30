@@ -20,6 +20,7 @@ import {
   imageStore,
   isLayoutRoot,
   newBuild,
+  skipOwnSlots,
   type Build,
   type ImageStore,
 } from "./layer-tree.js";
@@ -218,7 +219,19 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
     // the node may be the one being filled, or deleted since the sync started
     return found && !found.removed && found !== component && found !== component.parent ? found : undefined;
   };
-  const layers = (variant.layers ?? []) as Layer[];
+  let layers = (variant.layers ?? []) as Layer[];
+  // the story's padded wrapper around the component, cropped away: its one child is the component itself
+  for (;;) {
+    const [outer] = layers;
+    const inner = outer?.children?.length === 1 ? outer.children[0] : undefined;
+    if (layers.length !== 1 || outer.type !== "FRAME" || inner?.type !== "FRAME" || isLayoutRoot(layers, variant)) break;
+    const x = (Number(outer.x) || 0) + (Number(inner.x) || 0);
+    const y = (Number(outer.y) || 0) + (Number(inner.y) || 0);
+    const near = (a: unknown, b: number) => Math.abs((Number(a) || 0) - b) <= 1;
+    if (!near(x, 0) || !near(y, 0) || !near(inner.width, variant.width) || !near(inner.height, variant.height)) break;
+    skipOwnSlots(outer, build);
+    layers = [{ ...inner, x: 0, y: 0, layoutChild: undefined }];
+  }
   if (variant.svg) {
     const svg = figma.createNodeFromSvg(variant.svg);
     component.appendChild(svg);

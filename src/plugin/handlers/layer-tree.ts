@@ -297,6 +297,11 @@ function variantProps(component: ComponentNode): Record<string, string> {
   }
 }
 
+/** The theme slots of one layer that is left out (not its children): kept in line with the export's tuples. */
+export function skipOwnSlots(layer: Layer, build: Build) {
+  skipSlots([{ ...layer, children: [] }], build);
+}
+
 /** The theme slots of layers that went into an instance: kept in line with the export's tuples, never bound. */
 function skipSlots(layers: readonly Layer[], build: Build) {
   for (const layer of layers) {
