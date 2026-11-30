@@ -4,7 +4,7 @@
 
 **A free, self-hosted MCP server for Figma, plus a Storybook-to-Figma component sync.**
 
-It needs no API key and has no rate limits. Your agent reads and writes the open file through a local Figma plugin, so the Figma REST API is never involved.
+figma-bridge lets AI agents such as Claude Code, Claude Desktop, Cursor and GitHub Copilot read and edit the Figma file you have open. It works through a small local Figma plugin instead of the Figma REST API, so it needs no API key and has no rate limits.
 
 [![MCP](https://img.shields.io/badge/MCP-stdio-2d2f7f?style=for-the-badge)](https://modelcontextprotocol.io)
 [![Figma](https://img.shields.io/badge/Figma-plugin_API-449dd7?style=for-the-badge&logo=figma&logoColor=white)](https://developers.figma.com/docs/plugins/)
@@ -35,28 +35,38 @@ figma-bridge talks to the Figma desktop app through a development plugin instead
 
 ## Install
 
-```bash
-git clone https://github.com/RoelStierum/figma-bridge.git
-cd figma-bridge
-npm install
-npm run build
-```
+You need Node 22+ and the Figma **desktop** app.
 
-Add the server to your MCP client:
+**1. Add the server to your AI tool**
 
 ```bash
-claude mcp add --scope user figma-bridge -- node /absolute/path/to/figma-bridge/dist/server.js
+claude mcp add --scope user figma -- npx -y figma-bridge-mcp
 ```
 
-> In Claude Desktop, Cursor and other clients, add the same command to `.mcp.json` (`"command": "node"`, `"args": ["…/dist/server.js"]`). For VS Code Copilot, put it in `.vscode/mcp.json` with `"type": "stdio"`.
+For Claude Desktop or Cursor, add this to `.mcp.json`:
 
-Import the plugin in Figma desktop. Go to **Plugins → Development → Import plugin from manifest…** and select `plugin/manifest.json`.
+```json
+{ "mcpServers": { "figma": { "command": "npx", "args": ["-y", "figma-bridge-mcp"] } } }
+```
+
+For VS Code Copilot, add this to `.vscode/mcp.json`:
+
+```json
+{ "servers": { "figma": { "type": "stdio", "command": "npx", "args": ["-y", "figma-bridge-mcp"] } } }
+```
+
+**2. Add the Figma plugin**
+
+1. Download `figma-bridge-plugin.zip` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest) and unzip it.
+2. In Figma desktop, go to **Plugins → Development → Import plugin from manifest…** and pick `manifest.json`.
+
+**3. Pair them once**
+
+1. Run **Plugins → Development → figma-bridge** in any design file. It shows a code such as `4827-1930`.
+2. Tell your agent: _"pair Figma with code 4827-1930"_.
+3. The dot turns green. From then on the plugin connects by itself.
 
 ## Use it
-
-1. Open a design file and run **Plugins → Development → figma-bridge**.
-2. Print the pairing token with `npm run token`, paste it into the plugin and press **Connect**. The token is saved, so you only do this once.
-3. The status turns green and shows the file name. Ask your agent for `bridge_status` to confirm.
 
 ```text
 > Export the selected frame as PNG and tell me what's off with the spacing.
@@ -69,6 +79,7 @@ The agent calls `get_selection`, then `export_node_image`, and looks at the imag
 | Tool                | Does                                                             |
 | ------------------- | ---------------------------------------------------------------- |
 | `bridge_status`     | Whether the plugin is connected, and to which file               |
+| `pair_plugin`       | Pair the plugin using the code it shows (once per machine)       |
 | `get_selection`     | The selected nodes on the current page                           |
 | `export_node_image` | A node as PNG (returned as an image the agent can see) or as SVG |
 
@@ -93,12 +104,39 @@ There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 | Variable                  | Default    | Purpose                                                |
 | ------------------------- | ---------- | ------------------------------------------------------ |
 | `FIGMA_BRIDGE_PORT`       | `3055`     | WebSocket port. The plugin manifest only allows `3055` |
-| `FIGMA_BRIDGE_TOKEN`      | saved file | A fixed pairing token instead of the saved one         |
+| `FIGMA_BRIDGE_TOKEN`      | saved file | A fixed token instead of the one saved after pairing   |
 | `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Registers the `eval` tool                              |
 | `STORYBOOK_URL`           |            | Storybook to export (M4)                               |
 | `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth (M4) |
 
 The token is saved in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere. When two clients start the server, the first one owns the port and the second one answers `NOT_CONNECTED`.
+
+## FAQ
+
+**Can I use Figma with Claude without a Figma API key?**
+Yes. figma-bridge never calls the Figma REST API. It drives the Figma desktop app through a plugin you run yourself, so no API key or personal access token is involved.
+
+**Does it hit Figma's MCP or API rate limits?**
+No. Rate limits apply to the REST API and to Figma's hosted Dev Mode MCP. All figma-bridge traffic stays on your machine, between the MCP server and the plugin, over `127.0.0.1`.
+
+**Does it work on the free Figma Starter plan?**
+Yes. Development plugins work on every plan. Starter can't publish team libraries, though, so the Storybook sync writes components into the design file itself.
+
+**Can the AI edit my design, or only read it?**
+Both. Every tool is validated with zod. There is no tool that runs arbitrary code unless you turn it on with `FIGMA_BRIDGE_ALLOW_EVAL=1`.
+
+**Is it safe to open a port on localhost?**
+The server only listens on `127.0.0.1`. A plugin must be paired with a one-time code before it can do anything. The server generates that code and shows it only inside Figma, so a website you have open can't pair itself.
+
+**How do I turn my Storybook into Figma components?**
+That's milestone 4. Point `STORYBOOK_URL` at any Storybook 8+ and run the sync. Each component's argTypes become Figma variants, its themes become variable modes, and re-syncing updates the components in place.
+
+**How is this different from the official Figma MCP?**
+The official Figma MCP needs a paid Dev Mode seat and is rate-limited. figma-bridge is free and unlimited, and it adds three things:
+
+- token-safe pairing
+- an npx install with zero dependencies
+- a Storybook-to-components sync
 
 ## Repository layout
 
@@ -115,15 +153,20 @@ To add a tool, add a schema to `ops.ts` and a handler in `src/plugin/handlers/`,
 ## Develop
 
 ```bash
+npm install
 npm run dev            # esbuild watch: server + plugin
-npm run build          # dist/server.js, plugin/code.js, plugin/ui.html
+npm run build          # dist/server.js (self-contained), plugin/code.js, plugin/ui.html
 npm run typecheck      # tsc over server, shared, tests and plugin
 npm run lint           # ESLint (flat config)
 npm run format         # Prettier write
 npm test               # vitest: protocol, schemas and the bridge against a mock plugin
 ```
 
-Logs go to stderr, because stdout belongs to the MCP transport.
+Logs go to stderr, because stdout belongs to the MCP transport. To try a local build, point your MCP client at `node <repo>/dist/server.js` and import `plugin/manifest.json` from the repo.
+
+## Releases
+
+Push a `vX.Y.Z` tag that matches `package.json`. The release workflow then runs the checks and attaches `figma-bridge-plugin.zip` to a GitHub release. It also publishes `figma-bridge-mcp` to npm when the `NPM_TOKEN` secret is set.
 
 <div align="center">
 <br />

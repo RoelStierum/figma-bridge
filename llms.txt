@@ -1,0 +1,20 @@
+# figma-bridge
+
+> Free, self-hosted MCP server for Figma. AI agents (Claude Code, Claude Desktop, Cursor, GitHub Copilot) read and edit the open Figma file through a local Figma plugin instead of the Figma REST API: no API key, no rate limits, works on the free Starter plan. Includes a Storybook-to-Figma component sync (roadmap).
+
+- Install: `npx -y figma-bridge-mcp` as a stdio MCP server, plus the Figma plugin from GitHub Releases; pair once with the code the plugin shows.
+- Transport: MCP over stdio; server <-> plugin over WebSocket on 127.0.0.1:3055, paired with a server-generated one-time code.
+- License: MIT.
+
+## Docs
+
+- [README](https://github.com/RoelStierum/figma-bridge/blob/main/README.md): install, tools, configuration, FAQ
+- [Operations and schemas](https://github.com/RoelStierum/figma-bridge/blob/main/src/shared/ops.ts): every MCP tool and its input
+- [Bridge protocol](https://github.com/RoelStierum/figma-bridge/blob/main/src/shared/protocol.ts): frames, error codes, chunking
+
+## Tools
+
+- bridge_status: whether the plugin is connected and to which file
+- pair_plugin: pair the plugin using the code it shows
+- get_selection: the selected nodes on the current page
+- export_node_image: a node as PNG image or SVG markup
