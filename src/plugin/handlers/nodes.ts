@@ -1,4 +1,5 @@
 import { parseHex } from "../../shared/color.js";
+import { closestStyle } from "../../shared/fonts.js";
 import type { AutoLayout, Effect as EffectInput, OpInput, Paint as PaintInput } from "../../shared/ops.js";
 import { BridgeError } from "../../shared/protocol.js";
 import { requireContainer, requireNode, summarize } from "./read.js";
@@ -105,6 +106,18 @@ const fontCache = new Map<string, Promise<{ font: FontName; fellBack: boolean }>
  * Loads the requested font, else `alternate` (a family of the same kind) in that style, else Inter in that style,
  * else Inter Regular. Each font loads once.
  */
+let fontList: Promise<Map<string, string[]>> | undefined;
+
+/** Every font family Figma can use here (its own and the locally installed ones) with its style names. */
+function familyStyles(): Promise<Map<string, string[]>> {
+  fontList ??= figma.listAvailableFontsAsync().then((fonts) => {
+    const map = new Map<string, string[]>();
+    for (const { fontName } of fonts) map.set(fontName.family, [...(map.get(fontName.family) ?? []), fontName.style]);
+    return map;
+  });
+  return fontList;
+}
+
 export function loadFont(
   family: string,
   style: string,
@@ -114,10 +127,12 @@ export function loadFont(
   let loading = fontCache.get(key);
   if (!loading) {
     loading = (async () => {
+      const styles = await familyStyles();
+      const pick = (f: string) => ({ family: f, style: closestStyle(style, styles.get(f) ?? []) ?? style });
       const candidates: FontName[] = [
-        { family, style },
-        ...(alternate && alternate !== family ? [{ family: alternate, style }] : []),
-        { family: "Inter", style },
+        pick(family),
+        ...(alternate && alternate !== family ? [pick(alternate)] : []),
+        pick("Inter"),
         { family: "Inter", style: "Regular" },
       ];
       for (const [i, font] of candidates.entries()) {
@@ -304,4 +319,43 @@ export async function deleteNode(input: OpInput<"delete_node">) {
   const { id, name, type } = node;
   node.remove();
   return { id, name, type, deleted: true };
+}
+
+export async function createPage(input: OpInput<"create_page">) {
+  await figma.loadAllPagesAsync();
+  const page = figma.root.children.find((p) => p.name === input.name) ?? figma.createPage();
+  page.name = input.name;
+  await figma.setCurrentPageAsync(page);
+  return { id: page.id, name: page.name, type: page.type };
+}
+
+export async function setText(input: OpInput<"set_text">) {
+  const node = await requireNode(input.id);
+  if (node.type !== "TEXT") throw new BridgeError("INVALID_INPUT", `${node.type} is not a text layer`);
+  // every font used in the layer must be loaded before its characters can change
+  const fonts = node.characters.length ? node.getRangeAllFontNames(0, node.characters.length) : [];
+  await Promise.all((fonts.length ? fonts : [node.fontName as FontName]).map((f) => figma.loadFontAsync(f)));
+  const before = node.width;
+  node.characters = input.text;
+  // A single line in a fixed-width box (most synced components) would be cut off: let it size to its text and
+  // widen the fixed-width frames up to the instance or component it sits in by the same amount.
+  if (node.textAutoResize !== "HEIGHT" || !input.text.includes("\n")) {
+    if (node.textAutoResize === "NONE" || node.textAutoResize === "TRUNCATE") node.textAutoResize = "WIDTH_AND_HEIGHT";
+    if (node.textAutoResize === "HEIGHT" && node.height > (node.fontSize === figma.mixed ? 14 : node.fontSize) * 2) {
+      node.textAutoResize = "WIDTH_AND_HEIGHT";
+    }
+  }
+  const grow = node.width - before;
+  if (grow > 0.5) {
+    for (let p = node.parent; p && "resize" in p; p = p.parent) {
+      const frame = p as SceneNode & LayoutMixin & Partial<AutoLayoutMixin>;
+      if (frame.layoutMode === undefined || frame.layoutMode === "NONE" || frame.primaryAxisSizingMode === "FIXED") {
+        if (frame.width < node.absoluteBoundingBox!.x + node.width - frame.absoluteBoundingBox!.x) {
+          frame.resize(frame.width + grow, frame.height);
+        }
+      }
+      if (p.type === "INSTANCE" || p.type === "COMPONENT") break;
+    }
+  }
+  return summarize(node);
 }

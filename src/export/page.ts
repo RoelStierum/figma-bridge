@@ -168,6 +168,36 @@ export function installHelpers() {
     }
     return ok;
   };
+  // Tailwind's font-sans is the system font: Segoe UI on Windows, SF Pro on macOS, Roboto on Android/ChromeOS.
+  // Mapping it to Inter made text wider than the box it was laid out in. The real face is found by comparing
+  // widths with known system families; Figma desktop can load it as a local font.
+  const SYSTEM_FAMILIES: Record<"sans" | "mono" | "serif", string[]> = {
+    sans: [
+      "Segoe UI",
+      "SF Pro Text",
+      "SF Pro",
+      "Helvetica Neue",
+      "Roboto",
+      "Ubuntu",
+      "Cantarell",
+      "Noto Sans",
+      "Arial",
+    ],
+    mono: ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "Monaco", "Roboto Mono", "DejaVu Sans Mono", "Courier New"],
+    serif: ["Times New Roman", "Georgia", "Noto Serif", "DejaVu Serif"],
+  };
+  const sameFace = (a: string, b: string) =>
+    ["mmmmmmmmmmlli10WQ@#", "The quick brown fox 0123"].every((sample) => {
+      ctx.font = `72px ${a}`;
+      const wa = ctx.measureText(sample).width;
+      ctx.font = `72px ${b}`;
+      return Math.abs(wa - ctx.measureText(sample).width) < 0.01;
+    });
+  const systemFace = (generic: string) => {
+    const kind = /mono/i.test(generic) ? "mono" : /serif/i.test(generic) && !/sans/i.test(generic) ? "serif" : "sans";
+    return SYSTEM_FAMILIES[kind].find((family) => available(family, false) && sameFace(generic, `"${family}"`));
+  };
+
   /** The family the browser actually renders a CSS font stack with, as a Figma family name. */
   const renderedFamily = (stack: string) => {
     for (const raw of stack.split(",")) {
@@ -175,7 +205,7 @@ export function installHelpers() {
       if (!family || /emoji|symbol/i.test(family)) continue;
       const generic = family.toLowerCase() in FIGMA_FOR_GENERIC;
       if (!available(family, generic)) continue;
-      return generic ? FIGMA_FOR_GENERIC[family.toLowerCase()] : family;
+      return generic ? (systemFace(family) ?? FIGMA_FOR_GENERIC[family.toLowerCase()]) : family;
     }
     return "Inter";
   };

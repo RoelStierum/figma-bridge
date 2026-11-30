@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fontStyle, kindFallback } from "../src/shared/fonts.js";
+import { closestStyle, fontStyle, kindFallback } from "../src/shared/fonts.js";
 
 describe("fontStyle", () => {
   it("maps CSS weights to Figma style names, rounding to the nearest 100", () => {
@@ -31,5 +31,16 @@ describe("kindFallback", () => {
     expect(kindFallback("ui-serif, Georgia, Cambria, serif")).toBe("Noto Serif");
     expect(kindFallback('ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji"')).toBeUndefined();
     expect(kindFallback(undefined)).toBeUndefined();
+  });
+});
+
+describe("closestStyle", () => {
+  it("matches a family's own spelling and the nearest weight", () => {
+    const segoe = ["Regular", "Semibold", "Bold", "Light", "Semilight", "Italic", "Bold Italic"];
+    expect(closestStyle("Semi Bold", segoe)).toBe("Semibold");
+    expect(closestStyle("Medium", segoe)).toMatch(/Regular|Semibold/);
+    expect(closestStyle("Bold Italic", segoe)).toBe("Bold Italic");
+    expect(closestStyle("Black", segoe)).toBe("Bold");
+    expect(closestStyle("Regular", [])).toBeUndefined();
   });
 });

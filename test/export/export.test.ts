@@ -118,8 +118,9 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
 
     const [plainButton, loadingButton] = byTitle["Example/Button"].variants;
     const save = texts(plainButton.layers).find((t) => t.characters === "Save")!;
+    // system-ui resolves to the machine's own face (Segoe UI on Windows, another on Linux CI), never the generic
+    expect(save.fontFamily).not.toMatch(/system-ui|sans-serif/);
     expect(save).toMatchObject({
-      fontFamily: "Inter",
       fontStack: expect.stringContaining("system-ui"),
       fontWeight: 600,
       letterSpacing: { unit: "PIXELS", value: 0.6 },
