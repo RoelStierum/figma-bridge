@@ -31,9 +31,11 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "pack:mcpb": "node scripts/pack-mcpb.mjs"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@eslint/js": "9.39.5",
     "@figma/plugin-typings": "1.143.0",
     "@modelcontextprotocol/sdk": "1.32.2",

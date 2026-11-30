@@ -55,6 +55,8 @@ For VS Code Copilot, add this to `.vscode/mcp.json`:
 { "servers": { "figma": { "type": "stdio", "command": "npx", "args": ["-y", "figma-bridge-mcp"] } } }
 ```
 
+For Claude Desktop, you can instead download `figma-bridge.mcpb` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest) and double-click it.
+
 **2. Add the Figma plugin**
 
 1. Download `figma-bridge-plugin.zip` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest) and unzip it.
