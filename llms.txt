@@ -25,4 +25,7 @@
 - set_auto_layout, set_fills, set_strokes, set_effects, set_corner_radius: style nodes (solid and linear-gradient paints, shadows, blurs, radii)
 - resize, move, rename, reparent, delete_node: layout and structure
 - import_layer_tree: build nodes from @builder.io/html-to-figma output
+- list_local_components, create_component, combine_as_variants, add_component_property: components, variant sets ("Prop=Value, ..." names) and component properties
+- create_instance, set_instance_properties: instances, picking a variant by props; properties by plain name or full key
+- list_variables, create_variable_collection, create_variable, bind_variable: variables with modes (one mode on the Starter plan) bound to colors, radii, spacing and sizes
 - batch: run many operations in one round trip; name results with ref and use them later as @ref in id/parent
