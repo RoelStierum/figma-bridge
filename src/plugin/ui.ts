@@ -6,12 +6,10 @@ import {
   RequestFrame,
   ServerFrame,
 } from "../shared/protocol.js";
-import type { CodeToUi, UiToCode } from "./messages.js";
+import type { CodeToUi, ConnectionState as State, UiToCode } from "./messages.js";
 
 const URL = `ws://localhost:${DEFAULT_PORT}`;
 const RECONNECT_MS = 2000;
-
-type State = "connecting" | "connected" | "disconnected" | "pairing" | "replaced";
 
 const LABELS: Record<State, string> = {
   connecting: "Connecting…",
@@ -34,6 +32,7 @@ function toCode(message: UiToCode) {
 }
 
 function setState(state: State, detail = "") {
+  toCode({ kind: "state", state });
   $("dot").dataset.state = state;
   $("status").textContent = LABELS[state];
   $("detail").textContent = detail;

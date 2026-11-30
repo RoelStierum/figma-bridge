@@ -7,7 +7,7 @@ import { importLayerTree } from "./handlers/layer-tree.js";
 import * as nodes from "./handlers/nodes.js";
 import { exportNodeImage, findNodes, getDocumentInfo, getNode, getSelection } from "./handlers/read.js";
 import * as variables from "./handlers/variables.js";
-import type { CodeToUi, OpContext, UiToCode } from "./messages.js";
+import type { CodeToUi, ConnectionState, OpContext, UiToCode } from "./messages.js";
 
 const TOKEN_KEY = "figma-bridge:token";
 
@@ -107,8 +107,26 @@ async function handle(frame: RequestFrame): Promise<ResponseFrame> {
   }
 }
 
-figma.showUI(__html__, { width: 300, height: 260, themeColors: true });
+// The plugin has to keep running for the AI to reach the file, but it needs no window: it runs hidden and only
+// shows itself for pairing or when it cannot reach the server. "Show status" opens it on purpose.
+const showStatus = figma.command === "status";
+let everConnected = false;
+figma.showUI(__html__, { width: 300, height: 260, themeColors: true, visible: showStatus });
+figma.root.setRelaunchData({ connect: "Let your AI tool read and edit this file" });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
+
+function onState(state: ConnectionState) {
+  if (state === "pairing") figma.ui.show();
+  else if (state === "connected") {
+    if (!showStatus) figma.ui.hide();
+    if (!everConnected) figma.notify("figma-bridge is connected and runs in the background");
+    everConnected = true;
+  } else if (state === "replaced") {
+    figma.closePlugin("figma-bridge moved to another Figma file");
+  } else if (state === "disconnected" && !everConnected) {
+    figma.ui.show();
+  }
+}
 
 figma.ui.onmessage = async (message: UiToCode) => {
   switch (message.kind) {
@@ -120,6 +138,9 @@ figma.ui.onmessage = async (message: UiToCode) => {
       break;
     case "request":
       post({ kind: "frame", frame: await handle(message.frame) });
+      break;
+    case "state":
+      onState(message.state);
       break;
   }
 };
