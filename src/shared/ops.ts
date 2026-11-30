@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ImageAsset } from "../export/format.js";
 import { HEX_PATTERN } from "./color.js";
 
 const NodeId = z.string().min(1).describe("Node id (e.g. 12:34), or @name of a node created earlier in the same batch");
@@ -195,7 +196,14 @@ export const ops = {
   },
   import_layer_tree: {
     description: "Build nodes from @builder.io/html-to-figma output, wrapped in one frame.",
-    input: z.object({ ...Placement, layers: z.array(Layer).min(1) }),
+    input: z.object({
+      ...Placement,
+      layers: z.array(Layer).min(1),
+      images: z
+        .record(z.string(), ImageAsset)
+        .optional()
+        .describe("Images the layers' IMAGE paints reference by imageRef (as in a figma-bridge export)"),
+    }),
     timeoutMs: 120_000,
   },
   list_local_components: {

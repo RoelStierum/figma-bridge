@@ -1,4 +1,4 @@
-import { RADIUS_FIELDS, type RadiusField } from "../../export/format.js";
+import { RADIUS_FIELDS, type ImageAsset, type RadiusField } from "../../export/format.js";
 import { fontStyle, kindFallback } from "../../shared/fonts.js";
 import type { Layer, OpInput } from "../../shared/ops.js";
 import { BridgeError } from "../../shared/protocol.js";
@@ -8,10 +8,59 @@ import { requireContainer, summarize } from "./read.js";
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** html-to-figma emits Figma-shaped paints; image paints point at URLs the sandbox cannot load. */
-function paints(v: unknown): Paint[] | undefined {
+const SVG = "image/svg+xml";
+
+/** The export's images by ref, and the Figma image hash of each one already created in this run. */
+export interface ImageStore {
+  sources: Record<string, ImageAsset>;
+  hashes: Map<string, string>;
+}
+
+const imageRefOf = (paint: unknown) =>
+  paint && typeof paint === "object" && (paint as { type?: string }).type === "IMAGE"
+    ? (paint as { imageRef?: unknown }).imageRef
+    : undefined;
+
+/** The SVG markup of the layer's first SVG image fill (an <img src="….svg">), imported as vectors instead. */
+function svgImage(layer: Layer, images: ImageStore): string | undefined {
+  if (!Array.isArray(layer.fills)) return undefined;
+  for (const paint of layer.fills) {
+    const ref = imageRefOf(paint);
+    const source = typeof ref === "string" ? images.sources[ref] : undefined;
+    if (source?.mime === SVG) return source.data;
+  }
+  return undefined;
+}
+
+/**
+ * html-to-figma emits Figma-shaped paints. Image paints arrive as `imageRef`s into the export's image map and become
+ * Figma images; one without a usable image (old exports carry only a URL) is left out.
+ */
+function paints(v: unknown, build: Build): Paint[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  return v.filter((p) => p && typeof p === "object" && (p as Paint).type !== "IMAGE") as Paint[];
+  const out: Paint[] = [];
+  for (const paint of v) {
+    if (!paint || typeof paint !== "object") continue;
+    if ((paint as Paint).type !== "IMAGE") {
+      out.push(paint as Paint);
+      continue;
+    }
+    const ref = imageRefOf(paint);
+    const source = typeof ref === "string" ? build.images.sources[ref] : undefined;
+    if (!source || source.mime === SVG) continue;
+    try {
+      let hash = build.images.hashes.get(ref as string);
+      if (!hash) {
+        hash = figma.createImage(figma.base64Decode(source.data)).hash;
+        build.images.hashes.set(ref as string, hash);
+      }
+      const fit = (paint as { scaleMode?: string }).scaleMode === "FIT";
+      out.push({ type: "IMAGE", imageHash: hash, scaleMode: fit ? "FIT" : "FILL" });
+    } catch {
+      build.skipped++;
+    }
+  }
+  return out;
 }
 
 function firstFamily(css: unknown) {
@@ -43,30 +92,38 @@ export interface Build {
   skipped: number;
   solids: SolidSlot[];
   radii: RadiusSlot[];
+  images: ImageStore;
 }
 
-export const newBuild = (): Build => ({ created: 0, fallbacks: new Set(), skipped: 0, solids: [], radii: [] });
+export const imageStore = (sources: Record<string, ImageAsset> = {}): ImageStore => ({ sources, hashes: new Map() });
+
+export const newBuild = (images: ImageStore = imageStore()): Build => ({
+  created: 0,
+  fallbacks: new Set(),
+  skipped: 0,
+  solids: [],
+  radii: [],
+  images,
+});
 
 /** Records every radius field the layer sets, in RADIUS_FIELDS order, like the export's radiusTuples. */
 function recordRadii(node: SceneNode, layer: Layer, build: Build) {
   for (const field of RADIUS_FIELDS) if (num(layer[field]) !== undefined) build.radii.push({ node, field });
 }
 
-/** Records every SOLID paint by its index after IMAGE paints are dropped, depth-first, fills before strokes. */
-function recordSolids(node: SceneNode, layer: Layer, build: Build) {
+type Painted = { fills?: Paint[]; strokes?: Paint[] };
+
+/** Records every SOLID paint by its index in the paints the node got, depth-first, fills before strokes. */
+function recordSolids(node: SceneNode, painted: Painted, build: Build) {
   for (const field of ["fills", "strokes"] as const) {
-    const raw = layer[field];
-    if (!Array.isArray(raw)) continue;
-    let kept = 0;
-    for (const paint of raw as Paint[]) {
-      if (paint?.type === "IMAGE") continue;
-      if (paint?.type === "SOLID") build.solids.push({ node, field, index: kept });
-      kept++;
-    }
+    painted[field]?.forEach((paint, index) => {
+      if (paint.type === "SOLID") build.solids.push({ node, field, index });
+    });
   }
 }
 
-function copyCommon(node: SceneNode, layer: Layer, build: Build) {
+function copyCommon(node: SceneNode, layer: Layer, build: Build): Painted {
+  const painted: Painted = {};
   // html-to-figma output is not validated by Figma until assignment; one bad paint must not stop the import
   const attempt = (assign: () => void) => {
     try {
@@ -79,13 +136,15 @@ function copyCommon(node: SceneNode, layer: Layer, build: Build) {
   const opacity = num(layer.opacity);
   if (opacity !== undefined && "opacity" in node) node.opacity = opacity;
   if ("fills" in node) {
-    const fills = paints(layer.fills);
+    const fills = paints(layer.fills, build);
+    painted.fills = fills;
     // a new frame starts white and a layer without fills is transparent; text keeps Figma's default black
     if (fills) attempt(() => (node.fills = fills));
     else if (node.type !== "TEXT") node.fills = [];
   }
   if ("strokes" in node) {
-    const strokes = paints(layer.strokes);
+    const strokes = paints(layer.strokes, build);
+    painted.strokes = strokes;
     // strokes come from CSS borders, which sit inside the box; Figma's default CENTER would grow it by half
     if (strokes)
       attempt(() => {
@@ -106,6 +165,7 @@ function copyCommon(node: SceneNode, layer: Layer, build: Build) {
     }
   }
   if (node.type === "FRAME" && typeof layer.clipsContent === "boolean") node.clipsContent = layer.clipsContent;
+  return painted;
 }
 
 async function buildText(layer: Layer, build: Build): Promise<TextNode> {
@@ -158,7 +218,18 @@ function fitText(node: TextNode, box: { x: number; y: number; width: number; hei
  */
 async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset: Vector, build: Build) {
   let node: SceneNode;
-  if (layer.type === "TEXT") node = await buildText(layer, build);
+  // an <img src="….svg"> keeps its vectors; scaled to the box below rather than stretched by resize
+  const svg = layer.type === "RECTANGLE" ? svgImage(layer, build.images) : undefined;
+  let fromSvgImage = false;
+  if (svg) {
+    try {
+      node = figma.createNodeFromSvg(svg);
+      fromSvgImage = true;
+    } catch {
+      build.skipped++;
+      node = figma.createRectangle();
+    }
+  } else if (layer.type === "TEXT") node = await buildText(layer, build);
   else if (layer.type === "RECTANGLE") node = figma.createRectangle();
   else if (layer.type === "SVG" && typeof layer.svg === "string") {
     try {
@@ -169,8 +240,7 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset
   } else node = figma.createFrame();
 
   parent.appendChild(node);
-  copyCommon(node, layer, build);
-  recordSolids(node, layer, build);
+  recordSolids(node, copyCommon(node, layer, build), build);
   recordRadii(node, layer, build);
   const box = {
     x: (num(layer.x) ?? 0) - offset.x,
@@ -180,7 +250,10 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset
   };
   node.x = box.x;
   node.y = box.y;
-  if ("resize" in node) node.resize(box.width, box.height);
+  if (fromSvgImage && node.type === "FRAME" && node.width > 0 && node.height > 0) {
+    node.rescale(Math.min(box.width / node.width, box.height / node.height));
+    node.resizeWithoutConstraints(box.width, box.height);
+  } else if ("resize" in node) node.resize(box.width, box.height);
   if (node.type === "TEXT") fitText(node, box);
   build.created++;
 
@@ -238,7 +311,7 @@ export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: 
     if (input.y !== undefined) wrapper.y = input.y;
   }
 
-  const build = newBuild();
+  const build = newBuild(imageStore(input.images));
   build.created = 1;
   await buildInto(wrapper, input.layers, build, (done) => ctx.progress(done, input.layers.length, `layer ${done}`));
   return {

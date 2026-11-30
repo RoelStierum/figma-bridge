@@ -12,7 +12,7 @@ import {
   type SyncVariant,
 } from "../../shared/sync.js";
 import type { OpContext } from "../messages.js";
-import { buildInto, newBuild, type Build } from "./layer-tree.js";
+import { buildInto, imageStore, newBuild, type Build, type ImageStore } from "./layer-tree.js";
 import { loadFont } from "./nodes.js";
 
 const KEY = {
@@ -168,6 +168,7 @@ interface Run {
   unbound: number;
   unboundRadii: number;
   fallbacks: Set<string>;
+  images: ImageStore;
 }
 
 /** Clears the component and builds the variant's layers or SVG into it, keeping the node (and its id). */
@@ -177,7 +178,7 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   component.fills = [];
   component.clipsContent = false;
   component.name = owner.variants.length > 1 ? variantName(variant.props) : owner.name;
-  const build = newBuild();
+  const build = newBuild(run.images);
   if (variant.svg) {
     const svg = figma.createNodeFromSvg(variant.svg);
     component.appendChild(svg);
@@ -279,6 +280,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     unbound: 0,
     unboundRadii: 0,
     fallbacks: new Set(tokenFallbacks),
+    images: imageStore(payload.images),
   };
 
   const toUpdate = new Map(plan.update.map((u) => [u.variant, u.nodeId]));
