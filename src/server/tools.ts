@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { ops, type OpName, type OpResults } from "../shared/ops.js";
+import { batchOp, ops, type OpResults } from "../shared/ops.js";
 import { BridgeError } from "../shared/protocol.js";
 import type { Bridge } from "./bridge.js";
 
@@ -15,7 +15,7 @@ const failure = (err: unknown): CallToolResult => {
 };
 
 /** Ops whose result is not plain JSON. Everything else is returned as JSON text. */
-const formatters: { [N in OpName]?: (result: OpResults[N]) => CallToolResult } = {
+const formatters: { [N in keyof OpResults]?: (result: OpResults[N]) => CallToolResult } = {
   export_node_image: (out) =>
     out.format === "png"
       ? { content: [{ type: "image", data: out.data, mimeType: "image/png" }] }
@@ -46,14 +46,17 @@ export function registerTools(server: McpServer, bridge: Bridge) {
     },
   );
 
-  for (const name of Object.keys(ops) as OpName[]) {
-    const { description } = ops[name];
-    // widened: a union of every op's schema defeats the SDK's callback inference
-    const inputSchema = ops[name].input as z.ZodObject;
-    server.registerTool(name, { description, inputSchema }, async (args, extra) => {
+  // widened: a union of every op's schema defeats the SDK's callback inference
+  const tools = { ...ops, batch: batchOp } as Record<
+    string,
+    { description: string; input: z.ZodType; timeoutMs?: number }
+  >;
+  for (const [name, { description, input, timeoutMs }] of Object.entries(tools)) {
+    server.registerTool(name, { description, inputSchema: input as z.ZodObject }, async (args, extra) => {
       const token = extra._meta?.progressToken;
       try {
         const result = await bridge.request(name, args, {
+          timeoutMs,
           onProgress:
             token === undefined
               ? undefined
@@ -63,7 +66,7 @@ export function registerTools(server: McpServer, bridge: Bridge) {
                     params: { progressToken: token, progress: done, total, message: label },
                   }),
         });
-        const format = formatters[name] as ((r: unknown) => CallToolResult) | undefined;
+        const format = formatters[name as keyof OpResults] as ((r: unknown) => CallToolResult) | undefined;
         return format ? format(result) : json(result);
       } catch (err) {
         return failure(err);

@@ -1,35 +1,88 @@
-import { ops, type OpName } from "../shared/ops.js";
+import { batchOp, ops, resolveRefs, type BatchResult, type OpName } from "../shared/ops.js";
 import { BridgeError, type RequestFrame, type ResponseFrame } from "../shared/protocol.js";
-import { exportNodeImage, getSelection } from "./handlers/read.js";
-import type { CodeToUi, UiToCode } from "./messages.js";
+import { importLayerTree } from "./handlers/layer-tree.js";
+import * as nodes from "./handlers/nodes.js";
+import { exportNodeImage, findNodes, getDocumentInfo, getNode, getSelection } from "./handlers/read.js";
+import type { CodeToUi, OpContext, UiToCode } from "./messages.js";
 
 const TOKEN_KEY = "figma-bridge:token";
 
-export interface OpContext {
-  progress(done: number, total: number, label?: string): void;
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const handlers: Record<OpName, (input: any, ctx: OpContext) => Promise<unknown>> = {
+  get_document_info: getDocumentInfo,
   get_selection: getSelection,
+  get_node: getNode,
+  find_nodes: findNodes,
   export_node_image: exportNodeImage,
+  create_frame: nodes.createFrame,
+  create_rectangle: nodes.createRectangle,
+  create_ellipse: nodes.createEllipse,
+  create_text: nodes.createText,
+  create_svg_node: nodes.createSvgNode,
+  set_auto_layout: nodes.setAutoLayout,
+  set_fills: nodes.setFills,
+  set_strokes: nodes.setStrokes,
+  set_effects: nodes.setEffects,
+  set_corner_radius: nodes.setCornerRadius,
+  resize: nodes.resize,
+  move: nodes.move,
+  rename: nodes.rename,
+  reparent: nodes.reparent,
+  delete_node: nodes.deleteNode,
+  import_layer_tree: importLayerTree,
 };
+
+const noProgress: OpContext = { progress: () => {} };
+
+/** Validates against the op's schema, then runs its handler. */
+async function run(name: string, payload: unknown, ctx: OpContext): Promise<unknown> {
+  if (name === "batch") return runBatch(payload, ctx);
+  if (!(name in ops)) throw new BridgeError("UNKNOWN_OPERATION", `unknown operation ${name}`);
+  const op = name as OpName;
+  const parsed = ops[op].input.safeParse(payload ?? {});
+  if (!parsed.success) throw new BridgeError("INVALID_INPUT", `${op}: ${parsed.error.message}`);
+  return handlers[op](parsed.data, ctx);
+}
+
+async function runBatch(payload: unknown, ctx: OpContext): Promise<BatchResult> {
+  const parsed = batchOp.input.safeParse(payload ?? {});
+  if (!parsed.success) throw new BridgeError("INVALID_INPUT", `batch: ${parsed.error.message}`);
+  const { operations, stopOnError } = parsed.data;
+  const refs = new Map<string, string>();
+  const results: BatchResult["results"] = [];
+  for (const [index, { op, args, ref }] of operations.entries()) {
+    try {
+      let resolved: Record<string, unknown>;
+      try {
+        resolved = resolveRefs(args, refs);
+      } catch (err) {
+        throw new BridgeError("INVALID_INPUT", (err as Error).message);
+      }
+      const result = await run(op, resolved, noProgress);
+      const id = (result as { id?: unknown } | undefined)?.id;
+      if (ref && typeof id === "string") refs.set(ref, id);
+      results.push({ index, op, ok: true, result });
+    } catch (err) {
+      results.push({ index, op, ok: false, error: BridgeError.shape(err) });
+      if (stopOnError) break;
+    } finally {
+      ctx.progress(index + 1, operations.length, op);
+    }
+  }
+  return { results, refs: Object.fromEntries(refs) };
+}
 
 function post(message: CodeToUi) {
   figma.ui.postMessage(message);
 }
 
 async function handle(frame: RequestFrame): Promise<ResponseFrame> {
-  const { id, type } = frame;
+  const { id } = frame;
+  const ctx: OpContext = {
+    progress: (done, total, label) => post({ kind: "frame", frame: { id, progress: { done, total, label } } }),
+  };
   try {
-    if (!(type in ops)) throw new BridgeError("UNKNOWN_OPERATION", `unknown operation ${type}`);
-    const name = type as OpName;
-    const parsed = ops[name].input.safeParse(frame.payload ?? {});
-    if (!parsed.success) throw new BridgeError("INVALID_INPUT", parsed.error.message);
-    const ctx: OpContext = {
-      progress: (done, total, label) => post({ kind: "frame", frame: { id, progress: { done, total, label } } }),
-    };
-    return { id, ok: true, result: await handlers[name](parsed.data, ctx) };
+    return { id, ok: true, result: await run(frame.type, frame.payload, ctx) };
   } catch (err) {
     return { id, ok: false, error: BridgeError.shape(err) };
   }

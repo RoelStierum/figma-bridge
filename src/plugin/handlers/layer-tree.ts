@@ -1,0 +1,160 @@
+import type { Layer, OpInput } from "../../shared/ops.js";
+import { BridgeError } from "../../shared/protocol.js";
+import type { OpContext } from "../messages.js";
+import { loadFont } from "./nodes.js";
+import { requireContainer, summarize } from "./read.js";
+
+const WEIGHTS: Record<string, string> = {
+  "100": "Thin",
+  "200": "Extra Light",
+  "300": "Light",
+  "400": "Regular",
+  "500": "Medium",
+  "600": "Semi Bold",
+  "700": "Bold",
+  "800": "Extra Bold",
+  "900": "Black",
+};
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** html-to-figma emits Figma-shaped paints; image paints point at URLs the sandbox cannot load. */
+function paints(v: unknown): Paint[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.filter((p) => p && typeof p === "object" && (p as Paint).type !== "IMAGE") as Paint[];
+}
+
+function firstFamily(css: unknown) {
+  if (typeof css !== "string") return "Inter";
+  return (
+    css
+      .split(",")[0]
+      .trim()
+      .replace(/^["']|["']$/g, "") || "Inter"
+  );
+}
+
+interface Build {
+  created: number;
+  fallbacks: Set<string>;
+}
+
+function copyCommon(node: SceneNode, layer: Layer) {
+  if (typeof layer.name === "string") node.name = layer.name;
+  const opacity = num(layer.opacity);
+  if (opacity !== undefined && "opacity" in node) node.opacity = opacity;
+  if ("fills" in node) {
+    const fills = paints(layer.fills);
+    node.fills = fills ?? [];
+  }
+  if ("strokes" in node) {
+    const strokes = paints(layer.strokes);
+    if (strokes) node.strokes = strokes;
+    const weight = num(layer.strokeWeight);
+    if (weight !== undefined) node.strokeWeight = weight;
+  }
+  if ("effects" in node && Array.isArray(layer.effects)) node.effects = layer.effects as Effect[];
+  if ("cornerRadius" in node) {
+    const target = node as SceneNode & RectangleCornerMixin & CornerMixin;
+    const r = num(layer.cornerRadius);
+    if (r !== undefined) target.cornerRadius = r;
+    for (const corner of ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"] as const) {
+      const v = num(layer[corner]);
+      if (v !== undefined) target[corner] = v;
+    }
+  }
+  if (node.type === "FRAME" && typeof layer.clipsContent === "boolean") node.clipsContent = layer.clipsContent;
+}
+
+async function buildText(layer: Layer, build: Build): Promise<TextNode> {
+  const family = firstFamily(layer.fontFamily);
+  const style = WEIGHTS[String(layer.fontWeight ?? "400")] ?? "Regular";
+  const { font, fellBack } = await loadFont(family, style);
+  if (fellBack) build.fallbacks.add(`${family} ${style}`);
+  const node = figma.createText();
+  node.fontName = font;
+  node.characters = typeof layer.characters === "string" ? layer.characters : "";
+  const size = num(layer.fontSize);
+  if (size) node.fontSize = size;
+  for (const key of ["lineHeight", "letterSpacing"] as const) {
+    const v = layer[key] as { unit?: string; value?: number } | undefined;
+    if (v && typeof v.value === "number" && (v.unit === "PIXELS" || v.unit === "PERCENT")) {
+      node[key] = { unit: v.unit, value: v.value } as LineHeight & LetterSpacing;
+    }
+  }
+  if (typeof layer.textCase === "string") node.textCase = layer.textCase as TextCase;
+  if (typeof layer.textDecoration === "string") node.textDecoration = layer.textDecoration as TextDecoration;
+  if (typeof layer.textAlignHorizontal === "string") {
+    node.textAlignHorizontal = layer.textAlignHorizontal as TextNode["textAlignHorizontal"];
+  }
+  return node;
+}
+
+/** Creates one layer and its children; coordinates in the JSON are absolute, so children subtract the parent's. */
+async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin: Vector, build: Build) {
+  let node: SceneNode;
+  if (layer.type === "TEXT") node = await buildText(layer, build);
+  else if (layer.type === "RECTANGLE") node = figma.createRectangle();
+  else if (layer.type === "SVG" && typeof layer.svg === "string") {
+    try {
+      node = figma.createNodeFromSvg(layer.svg);
+    } catch {
+      node = figma.createFrame();
+    }
+  } else node = figma.createFrame();
+
+  parent.appendChild(node);
+  copyCommon(node, layer);
+  const x = num(layer.x) ?? origin.x;
+  const y = num(layer.y) ?? origin.y;
+  node.x = x - origin.x;
+  node.y = y - origin.y;
+  const width = Math.max(num(layer.width) ?? 1, 0.01);
+  const height = Math.max(num(layer.height) ?? 1, 0.01);
+  if ("resize" in node) node.resize(width, height);
+  if (node.type === "TEXT") node.textAutoResize = "HEIGHT";
+  build.created++;
+
+  if (layer.children?.length && "appendChild" in node) {
+    for (const child of layer.children) await buildLayer(child, node, { x, y }, build);
+  }
+}
+
+export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: OpContext) {
+  const xs = input.layers.map((l) => num(l.x) ?? 0);
+  const ys = input.layers.map((l) => num(l.y) ?? 0);
+  const origin = { x: Math.min(...xs), y: Math.min(...ys) };
+  const right = Math.max(...input.layers.map((l) => (num(l.x) ?? 0) + (num(l.width) ?? 0)));
+  const bottom = Math.max(...input.layers.map((l) => (num(l.y) ?? 0) + (num(l.height) ?? 0)));
+
+  const wrapper = figma.createFrame();
+  wrapper.name = input.name ?? "Imported layers";
+  wrapper.fills = [];
+  wrapper.resize(Math.max(right - origin.x, 1), Math.max(bottom - origin.y, 1));
+  const parent = input.parent ? await requireContainer(input.parent) : figma.currentPage;
+  parent.appendChild(wrapper);
+  if (parent.type === "PAGE") {
+    const center = figma.viewport.center;
+    wrapper.x = input.x ?? Math.round(center.x - wrapper.width / 2);
+    wrapper.y = input.y ?? Math.round(center.y - wrapper.height / 2);
+  } else {
+    if (input.x !== undefined) wrapper.x = input.x;
+    if (input.y !== undefined) wrapper.y = input.y;
+  }
+
+  const build: Build = { created: 1, fallbacks: new Set() };
+  try {
+    for (const [i, layer] of input.layers.entries()) {
+      await buildLayer(layer, wrapper, origin, build);
+      ctx.progress(i + 1, input.layers.length, `layer ${i + 1}`);
+    }
+  } catch (err) {
+    throw err instanceof BridgeError
+      ? err
+      : new BridgeError(
+          "FIGMA_ERROR",
+          `import stopped after ${build.created} nodes: ${err instanceof Error ? err.message : err}`,
+        );
+  }
+  return { root: summarize(wrapper), created: build.created, fontFallbacks: [...build.fallbacks] };
+}

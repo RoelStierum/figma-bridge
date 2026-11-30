@@ -4,6 +4,11 @@ import type { ProgressFrame, RequestFrame, ResponseFrame } from "../shared/proto
 export type UiToCode =
   { kind: "token:get" } | { kind: "token:set"; token: string } | { kind: "request"; frame: RequestFrame };
 
+/** Passed to every handler; long operations report progress through it. */
+export interface OpContext {
+  progress(done: number, total: number, label?: string): void;
+}
+
 export type CodeToUi =
   | { kind: "token"; token: string }
   | { kind: "file"; fileName: string; editorType: string }
