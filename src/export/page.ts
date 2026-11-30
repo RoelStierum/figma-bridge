@@ -118,15 +118,19 @@ export function installHelpers() {
   const isColor = (v: string) =>
     v !== "" && !/^(inherit|initial|unset|currentcolor)$/i.test(v) && CSS.supports("color", v);
 
-  // What html-to-figma sees of getComputedStyle, fixed for two of its gaps:
+  // What html-to-figma sees of getComputedStyle, fixed for three of its gaps:
   // - it only parses rgb()/rgba(), while Chrome reports oklch/oklab/color() as written (Tailwind v4);
-  // - it sizes any "inline*" element by its children, which shrinks inline-flex/inline-block boxes (buttons, chips).
+  // - it sizes any "inline*" element by its children, which shrinks inline-flex/inline-block boxes (buttons, chips);
+  // - its unit parser misreads exponents: rounded-full computes to "3.35544e+07px", read as 7px, so every circle,
+  //   pill and dot came out as a rounded square. Figma caps a radius at half the box, so a plain 9999px is a circle.
   const toRgbFunctions = (value: string) =>
-    value.replace(COLOR_FN, (match) => {
-      if (!CSS.supports("color", match)) return match;
-      const { r, g, b, a } = rgba(match);
-      return `rgba(${r}, ${g}, ${b}, ${a})`;
-    });
+    value
+      .replace(COLOR_FN, (match) => {
+        if (!CSS.supports("color", match)) return match;
+        const { r, g, b, a } = rgba(match);
+        return `rgba(${r}, ${g}, ${b}, ${a})`;
+      })
+      .replace(/\b\d+(?:\.\d+)?e\+\d+px\b/gi, "9999px");
   const patch = (prop: string, value: string) =>
     prop === "display" ? value.replace(/^inline-(block|flex|grid|table)$/, "$1") : toRgbFunctions(value);
   const withRgbComputedStyle = <T>(fn: () => T): T => {
@@ -277,6 +281,34 @@ export function installHelpers() {
       }
     }
     return () => changed.forEach(([el, value]) => (el.style.visibility = value));
+  };
+
+  // SVGs are exported as markup, and Figma's SVG import has no CSS context: `currentColor` (lucide icons) and fills
+  // set by classes (fill-current, text-white) all render black. Each shape gets its computed fill and stroke as
+  // plain attributes for the capture; the originals are put back afterwards.
+  const SVG_SHAPES = "svg, g, path, circle, ellipse, rect, line, polyline, polygon, text, use";
+  const resolveSvgColors = (root: Element) => {
+    const changed: [Element, string, string | null][] = [];
+    const set = (el: Element, attr: string, value: string) => {
+      changed.push([el, attr, el.getAttribute(attr)]);
+      el.setAttribute(attr, value);
+    };
+    for (const svg of root.querySelectorAll("svg")) {
+      for (const el of [svg, ...svg.querySelectorAll(SVG_SHAPES)]) {
+        const cs = getComputedStyle(el);
+        for (const attr of ["fill", "stroke"] as const) {
+          const own = el.getAttribute(attr);
+          const computed = cs.getPropertyValue(attr);
+          if (!isColor(computed)) continue;
+          if (own === null ? computed !== "rgb(0, 0, 0)" : /currentcolor/i.test(own)) set(el, attr, hex(computed));
+        }
+      }
+    }
+    return () =>
+      changed.reverse().forEach(([el, attr, value]) => {
+        if (value === null) el.removeAttribute(attr);
+        else el.setAttribute(attr, value);
+      });
   };
 
   // html-to-figma only reads CSS boxes and text nodes. A native checkbox, radio or range draws nothing it can read,
@@ -432,6 +464,7 @@ export function installHelpers() {
     capturing = true;
     const hidden = [...document.querySelectorAll<HTMLElement>(SB_CHROME)].map((el) => [el, el.style.display] as const);
     hidden.forEach(([el]) => (el.style.display = "none"));
+    const restoreSvgColors = resolveSvgColors(document.body);
     try {
       const root = document.querySelector("#storybook-root") ?? document.querySelector("#root");
       if (!root) return { kind: "empty" };
@@ -500,6 +533,7 @@ export function installHelpers() {
       }
       return { kind: "layers", layers, width: Math.round(right - minX), height: Math.round(bottom - minY) };
     } finally {
+      restoreSvgColors();
       hidden.forEach(([el, display]) => (el.style.display = display));
       capturing = false;
     }

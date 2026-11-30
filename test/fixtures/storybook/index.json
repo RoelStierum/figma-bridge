@@ -50,6 +50,13 @@
       "type": "story",
       "tags": ["dev"]
     },
+    "media-badge--default": {
+      "id": "media-badge--default",
+      "title": "Media/Badge",
+      "name": "Default",
+      "type": "story",
+      "tags": ["dev"]
+    },
     "overlays-dialog--open": {
       "id": "overlays-dialog--open",
       "title": "Overlays/Dialog",

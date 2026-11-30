@@ -165,6 +165,14 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(JSON.stringify(placeholder.fills)).not.toEqual(JSON.stringify(value.fills));
 
     // images: fetched once, stored once by content, referenced by imageRef; the 404 one is reported and dropped
+    // rounded-full stays a circle, and an icon drawn in currentColor keeps its colour instead of turning black
+    const badgeLayers = flat(byTitle["Media/Badge"].variants[0].layers);
+    const dot = badgeLayers.find((l) => l.type === "RECTANGLE" && l.width === 30) as Box & { topLeftRadius?: number };
+    expect(dot.topLeftRadius).toBeGreaterThanOrEqual(15);
+    const glyph = badgeLayers.find((l) => l.type === "SVG") as Box & { svg?: string };
+    expect(glyph.svg).not.toMatch(/currentcolor/i);
+    expect(glyph.svg).toContain("#FFFFFF");
+
     const [logo] = byTitle["Media/Logo"].variants;
     const refs = imagePaints(logo.layers);
     expect(refs).toHaveLength(3);

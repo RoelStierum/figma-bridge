@@ -183,6 +183,20 @@
             `<img src="missing.png" width="8" height="8" alt="">` +
             `</div>`,
         },
+        // rounded-full computes to an exponent ("3.35544e+07px"); a lucide-style icon strokes with currentColor
+        "media-badge--default": {
+          title: "Media/Badge",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<div style="display: flex; align-items: center; gap: 8px; color: rgb(255, 255, 255)">` +
+            `<div style="width: 30px; height: 30px; border-radius: 33554400px; background: rgb(220, 38, 38)"></div>` +
+            `<span style="display: inline-flex; padding: 4px; background: rgb(30, 58, 138)">` +
+            `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor">` +
+            `<path d="M8 3v6M8 12v1" stroke-width="2"/></svg></span>` +
+            `</div>`,
+        },
         "overlays-dialog--open": {
           title: "Overlays/Dialog",
           name: "Open",
