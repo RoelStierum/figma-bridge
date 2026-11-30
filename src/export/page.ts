@@ -272,13 +272,18 @@ export function installHelpers() {
 
   // html-to-figma skips display:none and visibility:hidden but not opacity 0 (a loading button's label behind
   // its spinner). Hiding those for the capture keeps the layout and drops them from the output.
+  // The content of a closed <details> is not display:none either, so it leaked out below its summary.
   const hideTransparent = (root: Element) => {
     const changed: [HTMLElement, string][] = [];
+    const hide = (el: HTMLElement) => {
+      changed.push([el, el.style.visibility]);
+      el.style.visibility = "hidden";
+    };
     for (const el of root.querySelectorAll<HTMLElement>("*")) {
-      if (el.style && getComputedStyle(el).opacity === "0") {
-        changed.push([el, el.style.visibility]);
-        el.style.visibility = "hidden";
-      }
+      if (el.style && getComputedStyle(el).opacity === "0") hide(el);
+    }
+    for (const details of root.querySelectorAll("details:not([open])")) {
+      for (const child of details.children) if (child.tagName !== "SUMMARY") hide(child as HTMLElement);
     }
     return () => changed.forEach(([el, value]) => (el.style.visibility = value));
   };
@@ -506,16 +511,26 @@ export function installHelpers() {
         (l.fills ?? []).some((p: any) => p.opacity !== 0 && p.visible !== false) ||
         (l.strokes ?? []).length > 0 ||
         (l.effects ?? []).length > 0;
-      const boxes: { x: number; y: number; r: number; b: number }[] = [];
-      const collect = (list: any[], x: number, y: number) => {
+      type Box = { x: number; y: number; r: number; b: number };
+      const boxes: Box[] = [];
+      const NO_CLIP: Box = { x: -Infinity, y: -Infinity, r: Infinity, b: Infinity };
+      // what an overflow-hidden ancestor cuts off is not drawn, so it must not grow the crop
+      const collect = (list: any[], x: number, y: number, clip: Box) => {
         for (const l of list) {
           const ax = x + (l.x ?? 0);
           const ay = y + (l.y ?? 0);
-          if (painted(l)) boxes.push({ x: ax, y: ay, r: ax + (l.width ?? 0), b: ay + (l.height ?? 0) });
-          if (l.children) collect(l.children, ax, ay);
+          const own = { x: ax, y: ay, r: ax + (l.width ?? 0), b: ay + (l.height ?? 0) };
+          const seen = {
+            x: Math.max(own.x, clip.x),
+            y: Math.max(own.y, clip.y),
+            r: Math.min(own.r, clip.r),
+            b: Math.min(own.b, clip.b),
+          };
+          if (painted(l) && seen.r > seen.x && seen.b > seen.y) boxes.push(seen);
+          if (l.children) collect(l.children, ax, ay, l.clipsContent ? seen : clip);
         }
       };
-      collect(layers, 0, 0);
+      collect(layers, 0, 0, NO_CLIP);
       // nothing drawn at all (an empty slot): keep the top-level boxes so the variant still has a size
       if (!boxes.length) {
         for (const l of layers) {

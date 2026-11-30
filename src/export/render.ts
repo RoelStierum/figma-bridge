@@ -117,7 +117,12 @@ async function preparePage(page: Page) {
   // init scripts run inside a function, so the bundle's top-level `var htmlToFigma` would stay local
   await page.addInitScript({ content: `${htmlToFigmaWithRefs};window.htmlToFigma = htmlToFigma;` });
   await page.addInitScript(installHelpers);
+  // A story that prints the time (an error fallback, a "last updated") would change its hash on every export and
+  // be rebuilt on every sync. Date is frozen; timers keep running, so animations and play functions still work.
+  await page.clock.setFixedTime(FROZEN_TIME);
 }
+
+const FROZEN_TIME = new Date("2026-01-01T09:00:00Z");
 
 async function openStory(page: Page, base: string, storyId: string, globals?: Record<string, string>) {
   const url = new URL("iframe.html", base);
