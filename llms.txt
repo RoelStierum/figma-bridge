@@ -29,3 +29,4 @@
 - create_instance, set_instance_properties: instances, picking a variant by props; properties by plain name or full key
 - list_variables, create_variable_collection, create_variable, bind_variable: variables with modes (one mode on the Starter plan) bound to colors, radii, spacing and sizes
 - batch: run many operations in one round trip; name results with ref and use them later as @ref in id/parent
+- sync_storybook: upsert components from a Storybook export file (path or URL): component sets with variants from argTypes, theme colors as variable modes, rebuilt in place on change, removed stories reported, never deleted
