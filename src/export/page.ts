@@ -463,19 +463,32 @@ export function installHelpers() {
       if (!layers.length) return { kind: "empty" };
       applyTextStyles(layers, styles);
       applyOpacities(layers);
-      // An overlay (a portal, or a fixed dialog inside the root) reaches outside the top-level boxes: bound it by
-      // every descendant, clipped to the viewport its backdrop covers. Anything else keeps its own box.
+      // The variant is cropped to what is actually drawn. Stories render inside a full-width, often fixed-height
+      // container, so a 320x76 select used to come out as 368x360 of empty canvas. An open popup or a dialog's
+      // backdrop is drawn too, so it stays inside the crop. Overlays are clipped to the viewport they cover.
       const overlay = portals.length > 0 || openDialog() !== undefined;
+      const painted = (l: any) =>
+        l.type === "TEXT" ||
+        l.type === "SVG" ||
+        (l.fills ?? []).some((p: any) => p.opacity !== 0 && p.visible !== false) ||
+        (l.strokes ?? []).length > 0 ||
+        (l.effects ?? []).length > 0;
       const boxes: { x: number; y: number; r: number; b: number }[] = [];
-      const collect = (list: any[], x: number, y: number, deep: boolean) => {
+      const collect = (list: any[], x: number, y: number) => {
         for (const l of list) {
           const ax = x + (l.x ?? 0);
           const ay = y + (l.y ?? 0);
-          boxes.push({ x: ax, y: ay, r: ax + (l.width ?? 0), b: ay + (l.height ?? 0) });
-          if (deep && l.children) collect(l.children, ax, ay, deep);
+          if (painted(l)) boxes.push({ x: ax, y: ay, r: ax + (l.width ?? 0), b: ay + (l.height ?? 0) });
+          if (l.children) collect(l.children, ax, ay);
         }
       };
-      collect(layers, 0, 0, overlay);
+      collect(layers, 0, 0);
+      // nothing drawn at all (an empty slot): keep the top-level boxes so the variant still has a size
+      if (!boxes.length) {
+        for (const l of layers) {
+          boxes.push({ x: l.x ?? 0, y: l.y ?? 0, r: (l.x ?? 0) + (l.width ?? 0), b: (l.y ?? 0) + (l.height ?? 0) });
+        }
+      }
       const clip = (v: number, max: number) => (overlay ? Math.min(Math.max(v, 0), max) : v);
       const minX = clip(Math.min(...boxes.map((b) => b.x)), window.innerWidth);
       const minY = clip(Math.min(...boxes.map((b) => b.y)), window.innerHeight);
