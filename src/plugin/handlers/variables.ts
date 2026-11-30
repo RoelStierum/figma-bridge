@@ -63,19 +63,32 @@ function isModeLimit(err: unknown) {
 export async function createVariableCollection(input: OpInput<"create_variable_collection">) {
   const collection = figma.variables.createVariableCollection(input.name);
   collection.renameMode(collection.defaultModeId, input.modes[0]);
+  // The collection exists either way, so a plan limit is reported as a warning: failing here would hide its id
+  // from later batch operations.
+  const droppedModes: string[] = [];
+  let limit = "";
   for (const mode of input.modes.slice(1)) {
+    if (limit) {
+      droppedModes.push(mode);
+      continue;
+    }
     try {
       collection.addMode(mode);
     } catch (err) {
       if (!isModeLimit(err)) throw err;
-      throw new BridgeError(
-        "PLAN_LIMIT",
-        `collection ${collection.id} was created with mode "${input.modes[0]}" only: this Figma plan allows no more ` +
-          `modes (Starter allows one). Use one collection per theme instead. Figma said: ${(err as Error).message}`,
-      );
+      limit = (err as Error).message;
+      droppedModes.push(mode);
     }
   }
-  return { id: collection.id, name: collection.name, modes: collection.modes.map((m) => m.name) };
+  return {
+    id: collection.id,
+    name: collection.name,
+    modes: collection.modes.map((m) => m.name),
+    ...(droppedModes.length && {
+      droppedModes,
+      warning: `PLAN_LIMIT: this Figma plan allows no more modes (Starter allows one); use one collection per theme. Figma said: ${limit}`,
+    }),
+  };
 }
 
 function toValue(
@@ -109,19 +122,25 @@ function toValue(
 export async function createVariable(input: OpInput<"create_variable">) {
   const collection = await requireCollection(input.collectionId);
   const modes = new Map(collection.modes.map((m) => [m.name, m.modeId]));
-  const unknown = Object.keys(input.values).filter((name) => !modes.has(name));
-  if (unknown.length) {
+  const skippedModes = Object.keys(input.values).filter((name) => !modes.has(name));
+  if (skippedModes.length === Object.keys(input.values).length) {
     throw new BridgeError(
       "INVALID_INPUT",
-      `unknown mode(s) ${unknown.join(", ")}; modes: ${[...modes.keys()].join(", ")}`,
+      `none of the modes ${skippedModes.join(", ")} exist; modes: ${[...modes.keys()].join(", ")}`,
     );
   }
-  const values = Object.entries(input.values).map(
-    ([mode, value]) => [modes.get(mode)!, toValue(input.type, value, mode)] as const,
-  );
+  // Skipped rather than rejected: a collection capped by PLAN_LIMIT still gets the values of the modes it has.
+  const values = Object.entries(input.values)
+    .filter(([mode]) => modes.has(mode))
+    .map(([mode, value]) => [modes.get(mode)!, toValue(input.type, value, mode)] as const);
   const variable = figma.variables.createVariable(input.name, collection, input.type);
   for (const [modeId, value] of values) variable.setValueForMode(modeId, value);
-  return { id: variable.id, name: variable.name, type: variable.resolvedType };
+  return {
+    id: variable.id,
+    name: variable.name,
+    type: variable.resolvedType,
+    ...(skippedModes.length && { skippedModes }),
+  };
 }
 
 export async function bindVariable(input: OpInput<"bind_variable">) {
