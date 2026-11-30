@@ -65,12 +65,12 @@
         cursor: pointer;
         user-select: none;
       }
-      .keep {
-        color: var(--muted);
-        font-weight: 400;
+      header,
+      .status {
+        white-space: nowrap;
       }
-      body:not(.compact) .keep {
-        display: none;
+      body:not(.compact) .toggle {
+        visibility: hidden;
       }
       .hint {
         margin: 0 0 12px;
@@ -168,12 +168,9 @@
     </style>
   </head>
   <body>
-    <header>
-      <span class="label">Figma bridge</span>
-      <span class="status"
-        ><span class="dot" id="dot"></span><span id="status">Connecting…</span
-        ><span class="keep" id="keep">· keep open</span></span
-      >
+    <header title="Click to show or hide details">
+      <span class="status"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span>
+      <span class="label toggle">details</span>
     </header>
     <main>
       <dl>

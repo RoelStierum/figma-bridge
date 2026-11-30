@@ -110,7 +110,7 @@ async function handle(frame: RequestFrame): Promise<ResponseFrame> {
 // The plugin must keep running for the AI to reach the file. Without a window Figma pins a "Running … Cancel" bar,
 // so it keeps a one-line strip instead; clicking it unfolds the details, and pairing or a lost server unfolds it.
 const FULL = { width: 300, height: 300 };
-const STRIP = { width: 260, height: 40 };
+const STRIP = { width: 240, height: 40 };
 let compact = true;
 
 function setCompact(next: boolean) {
@@ -120,7 +120,7 @@ function setCompact(next: boolean) {
   post({ kind: "layout", compact });
 }
 
-figma.showUI(__html__, { ...(compact ? STRIP : FULL), themeColors: true });
+figma.showUI(__html__, { ...(compact ? STRIP : FULL), title: "figma-bridge · keep open for AI", themeColors: true });
 figma.root.setRelaunchData({ connect: "Let your AI tool read and edit this file" });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
 post({ kind: "layout", compact });
