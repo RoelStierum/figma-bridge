@@ -120,15 +120,19 @@ async function main() {
 
   const imagesDir = join(opts.out, "images");
   await mkdir(imagesDir, { recursive: true });
+  // One browser and one context for the whole run, a fresh page per story that is closed right after: a full run
+  // with long-lived pages per worker grew to ~9 GB of Chrome memory on a 751-variant Storybook.
   const browser = await launch();
+  const context = await browser.newContext({
+    viewport: VIEWPORT,
+    httpCredentials: credentials(process.env.STORYBOOK_AUTH),
+  });
+  await context.addInitScript(installHelpers);
+  const scratch = await context.newPage();
   const rows: Row[] = [];
   let done = 0;
 
   const worker = async () => {
-    const context = await browser.newContext({ viewport: VIEWPORT, httpCredentials: credentials(process.env.STORYBOOK_AUTH) });
-    const page = await context.newPage();
-    await page.addInitScript(installHelpers);
-    const scratch = await context.newPage();
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { variant } = job;
       const row: Row = {
@@ -144,7 +148,8 @@ async function main() {
           await writeFile(join(imagesDir, `${name}-${kind}.png`), png);
           row.images = { ...row.images, [kind]: `images/${name}-${kind}.png` };
         };
-        const browserShot = await shootBrowser(page, opts.storybook, job, theme);
+        const page = await context.newPage();
+        const browserShot = await shootBrowser(page, opts.storybook, job, theme).finally(() => page.close());
         row.size.browser = browserShot.measured;
         await save("browser", browserShot.png);
         const id = await inFigma(() => findComponent(variant));
@@ -153,7 +158,10 @@ async function main() {
         if (!figma.png) throw new Error("Figma returned no image");
         await save("figma", figma.png);
         const dataUrl = (png: Buffer) => `data:image/png;base64,${png.toString("base64")}`;
-        const diff = await scratch.evaluate(diffImages, [dataUrl(browserShot.png), dataUrl(figma.png)] as [string, string]);
+        const diff = await scratch.evaluate(diffImages, [dataUrl(browserShot.png), dataUrl(figma.png)] as [
+          string,
+          string,
+        ]);
         row.size.figma = `${diff.figmaWidth}x${diff.figmaHeight}`;
         row.score = diff.score;
         await save("diff", Buffer.from(diff.heatmap.split(",")[1], "base64"));
@@ -165,10 +173,10 @@ async function main() {
       done++;
       if (done % 25 === 0) log(`${done} compared`);
     }
-    await context.close();
   };
 
   await Promise.all(Array.from({ length: Math.max(1, opts.concurrency) }, worker));
+  await context.close();
   await browser.close();
   await tools.close();
 

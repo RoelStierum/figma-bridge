@@ -22,7 +22,7 @@ describe("parseArgs", () => {
       limit: 20,
       include: ["Inputs", "Feedback/"],
       out: "compare",
-      concurrency: 4,
+      concurrency: 2,
     });
   });
 

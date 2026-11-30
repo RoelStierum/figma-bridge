@@ -38,7 +38,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
       .map((s) => s.trim())
       .filter(Boolean),
     limit: limit ? Number(limit) : undefined,
-    concurrency: Number(value("concurrency") ?? env.STORYBOOK_CONCURRENCY ?? 4),
+    concurrency: Number(value("concurrency") ?? 2),
   };
 }
 
