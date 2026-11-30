@@ -37,19 +37,36 @@ figma-bridge talks to the Figma desktop app through a development plugin instead
 
 You need Node 22+ and the Figma **desktop** app.
 
-**1. Add the server to your AI tool**
+```bash
+npx figma-bridge-mcp setup
+```
+
+The setup command does three things:
+
+- It registers the server in every AI tool it finds: Claude Code, Claude Desktop, Cursor and VS Code.
+- It unpacks the Figma plugin.
+- It copies the path to the plugin's manifest.
+
+Then, in Figma desktop, go to **Plugins → Development → Import plugin from manifest…** and paste that path.
+
+Run the plugin. The first time, your AI asks for the code the plugin shows. After that it connects by itself.
+
+<details>
+<summary>Manual setup</summary>
+
+**Claude Code**
 
 ```bash
 claude mcp add --scope user figma -- npx -y figma-bridge-mcp
 ```
 
-For Claude Desktop or Cursor, add this to `.mcp.json`:
+**Claude Desktop or Cursor** (`.mcp.json`)
 
 ```json
 { "mcpServers": { "figma": { "command": "npx", "args": ["-y", "figma-bridge-mcp"] } } }
 ```
 
-For VS Code Copilot, add this to `.vscode/mcp.json`:
+**VS Code Copilot** (`.vscode/mcp.json`)
 
 ```json
 { "servers": { "figma": { "type": "stdio", "command": "npx", "args": ["-y", "figma-bridge-mcp"] } } }
@@ -57,16 +74,18 @@ For VS Code Copilot, add this to `.vscode/mcp.json`:
 
 For Claude Desktop, you can instead download `figma-bridge.mcpb` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest) and double-click it.
 
-**2. Add the Figma plugin**
+**Plugin:** download `figma-bridge-plugin.zip` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest), unzip it, and import its `manifest.json` as described above.
 
-1. Download `figma-bridge-plugin.zip` from the [latest release](https://github.com/RoelStierum/figma-bridge/releases/latest) and unzip it.
-2. In Figma desktop, go to **Plugins → Development → Import plugin from manifest…** and pick `manifest.json`.
+**Pairing:** run the plugin. It shows a code such as `4827-1930`. Tell your agent _"pair Figma with code 4827-1930"_.
 
-**3. Pair them once**
+Run `npx figma-bridge-mcp setup --dry-run` to see what setup would change without changing it. Other options:
 
-1. Run **Plugins → Development → figma-bridge** in any design file. It shows a code such as `4827-1930`.
-2. Tell your agent: _"pair Figma with code 4827-1930"_.
-3. The dot turns green. From then on the plugin connects by itself.
+- `--only=claude-code,cursor` registers the server in those clients only.
+- `--no-clients` only unpacks the plugin.
+
+Setup never removes other servers, and it saves a `.bak` copy of every config file it changes.
+
+</details>
 
 ## Use it
 
