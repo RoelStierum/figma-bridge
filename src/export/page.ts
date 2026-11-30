@@ -809,6 +809,32 @@ export function installHelpers() {
   const openDialog = () =>
     [...document.querySelectorAll(DIALOG)].find((el) => effectiveOpacity(el) > 0.99 && rendered(el));
 
+  /**
+   * The panel of an open dialog: its largest painted box smaller than the viewport, so not the backdrop. A dialog
+   * story becomes that panel alone, without backdrop or trigger, so resizing the instance resizes the dialog.
+   */
+  const dialogPanel = (dialog: Element): Element | undefined => {
+    let best: Element | undefined;
+    let area = 0;
+    for (const el of [dialog, ...dialog.querySelectorAll("*")]) {
+      if (!visible(el)) continue;
+      const r = el.getBoundingClientRect();
+      if ((r.width >= window.innerWidth - 2 && r.height >= window.innerHeight - 2) || r.width < 120 || r.height < 60) {
+        continue;
+      }
+      const cs = getComputedStyle(el);
+      const painted =
+        !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) ||
+        cs.backgroundImage !== "none" ||
+        cs.boxShadow !== "none";
+      if (painted && r.width * r.height > area) {
+        best = el;
+        area = r.width * r.height;
+      }
+    }
+    return best;
+  };
+
   let capturing = false;
   function snapshot(): Capture {
     capturing = true;
@@ -830,7 +856,10 @@ export function installHelpers() {
         const rect = only.getBoundingClientRect();
         return { kind: "svg", svg: only.outerHTML, width: Math.round(rect.width), height: Math.round(rect.height) };
       }
-      const target = portals.length ? document.body : root;
+      const dialog = openDialog();
+      const panel = dialog && dialogPanel(dialog);
+      // html-to-figma draws its target as the canvas; the panel's parent is captured to keep the panel's own frame
+      const target = panel?.parentElement ?? (portals.length ? document.body : root);
       const restore = hideTransparent(target);
       const removeForms = standInForms(target);
       let layers: any[];
@@ -841,6 +870,8 @@ export function installHelpers() {
         nested = nestedComponents(target);
         const [page] = withRgbComputedStyle(() => window.htmlToFigma.htmlToFigma(target, true));
         layers = page?.children ?? [];
+        const own = panel ? layers.filter((l: any) => l.ref === panel) : [];
+        if (own.length) layers = own;
       } finally {
         removeForms();
         restore();
