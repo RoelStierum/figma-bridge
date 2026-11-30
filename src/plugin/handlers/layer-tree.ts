@@ -295,6 +295,49 @@ function skipSlots(layers: readonly Layer[], build: Build) {
   }
 }
 
+const solidOnly = (v: unknown) =>
+  Array.isArray(v) ? (v as Paint[]).filter((p) => p?.type === "SOLID" || p?.type?.startsWith("GRADIENT")) : undefined;
+
+/**
+ * Overrides the instance with how the browser drew it (paints, padding, gaps, font size), walking both trees in step.
+ * The picked variant only approximates props the component set has no property for, such as a colour or a size.
+ */
+async function applyLook(node: SceneNode, layer: Layer) {
+  if (layer.type === "SVG") return;
+  if (node.type === "TEXT") {
+    if (layer.type !== "TEXT") return;
+    const fills = solidOnly(layer.fills);
+    if (fills && JSON.stringify(fills) !== JSON.stringify(node.fills)) node.fills = fills;
+    const size = num(layer.fontSize);
+    if (size && node.fontSize !== size && node.fontName !== figma.mixed) {
+      await figma.loadFontAsync(node.fontName);
+      node.fontSize = size;
+    }
+    return;
+  }
+  if (layer.type === "TEXT") return;
+  if ("fills" in node) {
+    const fills = solidOnly(layer.fills);
+    if (fills && JSON.stringify(fills) !== JSON.stringify(node.fills)) node.fills = fills;
+  }
+  if ("strokes" in node) {
+    const strokes = solidOnly(layer.strokes);
+    if (strokes && JSON.stringify(strokes) !== JSON.stringify(node.strokes)) node.strokes = strokes;
+  }
+  const layout = layer.layout as { itemSpacing?: number; padding?: Record<string, number> } | undefined;
+  if (layout && "layoutMode" in node && node.layoutMode !== "NONE") {
+    const pad = layout.padding ?? {};
+    if (num(pad.top) !== undefined) node.paddingTop = pad.top;
+    if (num(pad.right) !== undefined) node.paddingRight = pad.right;
+    if (num(pad.bottom) !== undefined) node.paddingBottom = pad.bottom;
+    if (num(pad.left) !== undefined) node.paddingLeft = pad.left;
+    if (num(layout.itemSpacing) !== undefined) node.itemSpacing = layout.itemSpacing!;
+  }
+  const kids = layer.children ?? [];
+  if (!("children" in node) || node.children.length !== kids.length) return;
+  for (const [i, child] of node.children.entries()) await applyLook(child, kids[i]);
+}
+
 /**
  * An INSTANCE layer as an instance of its synced component: the variant its props and texts pick, its texts set,
  * sized like the browser drew it. False (and nothing created) when there is no such component, or when the variant
@@ -318,6 +361,10 @@ async function buildInstance(layer: Layer, parent: BaseNode & ChildrenMixin, off
     for (const [i, node] of textsIn(instance).entries()) {
       if (node.characters !== texts[i]) await replaceText(node, texts[i]);
     }
+    // the component's root frame is the instance itself; the layer wraps it once
+    const kids = layer.children ?? [];
+    const root = kids.length === 1 && kids[0].type !== "TEXT" ? kids[0] : { ...layer, type: "FRAME" };
+    await applyLook(instance, root);
   } catch {
     // a font Figma cannot load: the texts cannot change
     instance.remove();
@@ -331,9 +378,9 @@ async function buildInstance(layer: Layer, parent: BaseNode & ChildrenMixin, off
   const height = Math.max(num(layer.height) ?? 1, 0.01);
   if (instance.layoutMode === "NONE") instance.resize(width, height);
   else {
-    // auto layout hugs its content, which already follows the texts; only a box the browser drew larger is kept
-    const wider = width > instance.width + 0.5;
-    const taller = height > instance.height + 0.5;
+    // auto layout hugs its content, which already follows the texts; only a box the browser drew otherwise is fixed
+    const wider = Math.abs(width - instance.width) > 0.5;
+    const taller = Math.abs(height - instance.height) > 0.5;
     if (wider || taller) {
       const { layoutSizingHorizontal: h, layoutSizingVertical: v } = instance;
       instance.resize(wider ? width : instance.width, taller ? height : instance.height);
