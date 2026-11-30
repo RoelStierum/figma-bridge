@@ -24,7 +24,11 @@ export async function connect(bridge?: string): Promise<Tools> {
     const base = bridge.replace(/\/$/, "");
     return {
       async call(name, args) {
-        const res = await fetch(`${base}/${name}`, { method: "POST", body: JSON.stringify(args) });
+        const res = await fetch(`${base}/${name}`, {
+          method: "POST",
+          body: JSON.stringify(args),
+          signal: AbortSignal.timeout(120_000),
+        });
         if (!res.ok) throw new Error(`${name}: HTTP ${res.status} ${await res.text()}`);
         const body = (await res.json()) as { isError?: boolean; content: Content[] };
         return unpack(body.isError, body.content);

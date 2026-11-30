@@ -12,7 +12,8 @@ export interface Box {
  * SVGs, clipped by overflow-hidden ancestors, fixed elements clipped to the viewport, Storybook's chrome ignored.
  */
 export function paintedBox(): Box | null {
-  const CHROME = ".sb-wrapper, .sb-preparing-story, .sb-preparing-docs, .sb-errordisplay, .sb-nopreview, #storybook-docs";
+  const CHROME =
+    ".sb-wrapper, .sb-preparing-story, .sb-preparing-docs, .sb-errordisplay, .sb-nopreview, #storybook-docs";
   const REPLACED = new Set(["SVG", "IMG", "CANVAS", "VIDEO", "INPUT", "SELECT", "TEXTAREA", "PROGRESS", "METER"]);
   type R = { l: number; t: number; r: number; b: number };
   const view: R = { l: 0, t: 0, r: innerWidth, b: innerHeight };
@@ -36,7 +37,9 @@ export function paintedBox(): Box | null {
 
   let box: R | null = null;
   const add = (r: R) => {
-    box = box ? { l: Math.min(box.l, r.l), t: Math.min(box.t, r.t), r: Math.max(box.r, r.r), b: Math.max(box.b, r.b) } : r;
+    box = box
+      ? { l: Math.min(box.l, r.l), t: Math.min(box.t, r.t), r: Math.max(box.r, r.r), b: Math.max(box.b, r.b) }
+      : r;
   };
   const rectOf = (r: DOMRect): R => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
 

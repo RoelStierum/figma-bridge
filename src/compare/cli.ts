@@ -59,27 +59,29 @@ async function shootBrowser(page: Page, base: string, job: Job, theme?: [string,
 }
 
 /** Finds the synced component by story id and variant key, both stored as plugin data. */
+// A document-wide search takes seconds in a file with hundreds of synced components, so there is one search per
+// story; its variants are told apart by name, which the sync builds from the same props as the variant key.
 function figmaFinder(tools: Tools) {
-  const cache = new Map<string, Promise<Set<string>>>();
-  const ids = (key: string, value: string) => {
-    const k = `${key}=${value}`;
-    if (!cache.has(k)) {
-      cache.set(
-        k,
+  const byStory = new Map<string, Promise<{ id: string; name: string }[]>>();
+  const sortedName = (name: string) => name.split(/,\s*/).sort().join(", ");
+  return async (variant: Variant) => {
+    if (!byStory.has(variant.storyId)) {
+      byStory.set(
+        variant.storyId,
         tools
-          .call("find_nodes", { pluginData: { key, value }, types: ["COMPONENT"], scope: "document", limit: 500 })
-          .then(({ text }) => new Set((JSON.parse(text).nodes as { id: string }[]).map((n) => n.id))),
+          .call("find_nodes", {
+            pluginData: { key: "sb:storyId", value: variant.storyId },
+            types: ["COMPONENT"],
+            scope: "document",
+            limit: 500,
+          })
+          .then(({ text }) => JSON.parse(text).nodes),
       );
     }
-    return cache.get(k)!;
-  };
-  return async (variant: Variant) => {
     const props = Object.keys(variant.props).length ? variant.props : { Story: variant.storyName };
-    const [byStory, byKey] = await Promise.all([
-      ids("sb:storyId", variant.storyId),
-      ids("sb:variantKey", variantKey(props)),
-    ]);
-    return [...byStory].find((id) => byKey.has(id));
+    const key = variantKey(props);
+    const nodes = await byStory.get(variant.storyId)!;
+    return (nodes.length === 1 ? nodes[0] : nodes.find((n) => sortedName(n.name) === key))?.id;
   };
 }
 
