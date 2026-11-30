@@ -15,5 +15,6 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src/server", "src/shared", "test", "*.ts"]
+  "include": ["src/server", "src/shared", "test", "*.ts"],
+  "exclude": ["test/export"]
 }

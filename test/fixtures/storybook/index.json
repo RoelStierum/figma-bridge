@@ -1,0 +1,54 @@
+{
+  "v": 5,
+  "entries": {
+    "example-badge--docs": {
+      "id": "example-badge--docs",
+      "title": "Example/Badge",
+      "name": "Docs",
+      "type": "docs",
+      "tags": ["dev", "autodocs"]
+    },
+    "example-badge--default": {
+      "id": "example-badge--default",
+      "title": "Example/Badge",
+      "name": "Default",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "example-badge--plain": {
+      "id": "example-badge--plain",
+      "title": "Example/Badge",
+      "name": "Plain",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "example-badge--behaviour": {
+      "id": "example-badge--behaviour",
+      "title": "Example/Badge",
+      "name": "Behaviour",
+      "type": "story",
+      "tags": ["!dev", "test"]
+    },
+    "example-icon--small": {
+      "id": "example-icon--small",
+      "title": "Example/Icon",
+      "name": "Small",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "example-icon--large": {
+      "id": "example-icon--large",
+      "title": "Example/Icon",
+      "name": "Large",
+      "type": "story",
+      "tags": ["dev"]
+    },
+    "overlays-dialog--open": {
+      "id": "overlays-dialog--open",
+      "title": "Overlays/Dialog",
+      "name": "Open",
+      "type": "story",
+      "tags": ["dev"]
+    }
+  }
+}

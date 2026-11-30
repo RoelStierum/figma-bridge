@@ -19,6 +19,21 @@ const injectUi = {
   },
 };
 
+// `import x from "pkg/file?raw"` inlines the file as a string (Vite's convention, so vitest agrees).
+const rawImports = {
+  name: "raw-imports",
+  setup(build) {
+    build.onResolve({ filter: /\?raw$/ }, async (args) => {
+      const resolved = await build.resolve(args.path.slice(0, -4), { kind: args.kind, resolveDir: args.resolveDir });
+      return { path: resolved.path, namespace: "raw" };
+    });
+    build.onLoad({ filter: /.*/, namespace: "raw" }, async (args) => ({
+      contents: await readFile(args.path, "utf8"),
+      loader: "text",
+    }));
+  },
+};
+
 const configs = [
   {
     entryPoints: ["src/server/index.ts"],
@@ -31,6 +46,15 @@ const configs = [
     banner: {
       js: "#!/usr/bin/env node\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
     },
+  },
+  {
+    entryPoints: ["src/export/cli.ts"],
+    outfile: "dist/export.js",
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    external: ["playwright"],
+    plugins: [rawImports],
   },
   {
     entryPoints: ["src/plugin/code.ts"],
