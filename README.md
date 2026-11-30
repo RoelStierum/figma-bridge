@@ -153,6 +153,7 @@ The sync does the following:
 - **Variants.** Each component becomes a component set. Its `select`, `radio` and `boolean` argTypes become variant properties (`size=small, loading=false`). When that would mean too many variants, it uses one variant per story instead (`Story=Default`).
 - **Themes.** The theme colors become a **Storybook tokens** variable collection with one mode per theme. Fills and strokes that match a token in every theme are bound to it. On the Starter plan, which allows one mode, you get one collection per theme instead.
 - **Re-syncing is safe.** Each component remembers its story id and a content hash. Unchanged stories are skipped, and changed ones are rebuilt in place, so their node ids stay and existing instances keep working. Stories that disappeared are reported as orphaned and never deleted.
+- **Nested components.** A component of another story inside a story (the Buttons in a Modal) becomes an instance of that synced component, with the variant its props pick and its own texts, so it can be resized, switched to another variant and follows each sync. The export finds them in React's fiber tree using each story file's `component`, without changes to the library. A component given other elements to show (a Card's body) stays drawn as it is, with the components inside it as instances.
 - **Layout.** There is one section per category, with every set labelled. The sync owns this page and lays it out again every time, because rebuilt components change size; put your own designs on another page.
 - **How it stays linked.** There is no live connection: each component stores its story id and a content hash. Run the export and sync again whenever the Storybook changes (by hand, or from CI after each Storybook deploy, with the export file published at a URL the sync can read).
 
@@ -170,17 +171,19 @@ It starts its own figma-bridge server, so close other AI sessions that hold port
 
 ## Configuration
 
-| Variable                  | Default    | Purpose                                                |
-| ------------------------- | ---------- | ------------------------------------------------------ |
-| `FIGMA_BRIDGE_PORT`       | `3055`     | WebSocket port. The plugin manifest only allows `3055` |
-| `FIGMA_BRIDGE_TOKEN`      | saved file | A fixed token instead of the one saved after pairing   |
-| `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Registers the `eval` tool                              |
-| `STORYBOOK_URL`           |            | Storybook to export                                    |
-| `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth      |
-| `STORYBOOK_INCLUDE`       | all        | Comma-separated title prefixes to export               |
-| `STORYBOOK_EXCLUDE`       |            | Comma-separated title prefixes to skip                 |
-| `STORYBOOK_CONCURRENCY`   | `4`        | Stories rendered in parallel                           |
-| `STORYBOOK_THEME_GLOBAL`  | `theme`    | The Storybook global that switches themes              |
+| Variable                   | Default    | Purpose                                                |
+| -------------------------- | ---------- | ------------------------------------------------------ |
+| `FIGMA_BRIDGE_PORT`        | `3055`     | WebSocket port. The plugin manifest only allows `3055` |
+| `FIGMA_BRIDGE_TOKEN`       | saved file | A fixed token instead of the one saved after pairing   |
+| `FIGMA_BRIDGE_ALLOW_EVAL`  | off        | Registers the `eval` tool                              |
+| `STORYBOOK_URL`            |            | Storybook to export                                    |
+| `STORYBOOK_AUTH`           |            | `user:password` for a Storybook behind Basic auth      |
+| `STORYBOOK_INCLUDE`        | all        | Comma-separated title prefixes to export               |
+| `STORYBOOK_EXCLUDE`        |            | Comma-separated title prefixes to skip                 |
+| `STORYBOOK_CONCURRENCY`    | `4`        | Stories rendered in parallel                           |
+| `STORYBOOK_THEME_GLOBAL`   | `theme`    | The Storybook global that switches themes              |
+| `STORYBOOK_NESTED`         | on         | `0` draws nested components as plain layers            |
+| `STORYBOOK_COMPONENT_ATTR` |            | Attribute holding a component's title, for non-React   |
 
 The token is saved in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere. When two clients start the server, the first one owns the port and the second one answers `NOT_CONNECTED`.
 

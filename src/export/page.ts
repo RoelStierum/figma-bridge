@@ -40,6 +40,8 @@ declare global {
     htmlToFigma: { htmlToFigma(el: Element, useFrames?: boolean): any[] };
     __STORYBOOK_PREVIEW__: any;
     __STORYBOOK_ADDONS_CHANNEL__: any;
+    /** How nested components are found (see ExportOptions.nested); unset finds none. */
+    __figmaNested?: { fiber?: boolean; attr?: string };
   }
 }
 
@@ -401,6 +403,149 @@ export function installHelpers() {
     }
   };
 
+  /**
+   * Nested components: where a story renders the component of another story (the Buttons in a Modal), that subtree
+   * becomes an INSTANCE layer the sync turns into a real instance. Storybook already knows which component each CSF
+   * file documents (`meta.component`); React's fiber tree knows which components rendered which elements.
+   */
+  type Nested = { title: string; props: Record<string, string> };
+  const nestedConfig = () => window.__figmaNested;
+  const MEMO = Symbol.for("react.memo");
+  const FORWARD_REF = Symbol.for("react.forward_ref");
+  const unwrap = (t: any): any =>
+    t?.$$typeof === MEMO ? unwrap(t.type) : t?.$$typeof === FORWARD_REF ? unwrap(t.render) : t;
+  let titles: Map<unknown, string> | undefined;
+  let loadingTitles: Promise<void> | undefined;
+  const loadTitles = () =>
+    (loadingTitles ??= (async () => {
+      const s = store();
+      const entries = s?.storyIndex?.entries;
+      if (!entries || typeof s.loadCSFFileByStoryId !== "function") return;
+      const storyPerFile = new Map<string, string>();
+      for (const e of Object.values<any>(entries)) {
+        if (e.type === "story" && !storyPerFile.has(e.importPath)) storyPerFile.set(e.importPath, e.id);
+      }
+      const files = await Promise.all(
+        [...storyPerFile.values()].map(async (id) => {
+          try {
+            return await s.loadCSFFileByStoryId(id);
+          } catch {
+            return undefined;
+          }
+        }),
+      );
+      const map = new Map<unknown, string>();
+      for (const meta of files.map((f) => f?.meta)) {
+        const c = meta?.component;
+        if (!meta?.title || !c || (typeof c !== "function" && typeof c !== "object")) continue;
+        if (!map.has(c)) map.set(c, meta.title);
+        if (!map.has(unwrap(c))) map.set(unwrap(c), meta.title);
+      }
+      titles = map;
+    })().catch(() => {}));
+
+  const fiberOf = (el: Element): any => {
+    for (const key in el) if (key.startsWith("__reactFiber$")) return (el as any)[key];
+  };
+  /** The first DOM element a component renders: its root, the element html-to-figma made a frame of. */
+  const firstHost = (fiber: any): Element | undefined => {
+    for (let f = fiber.child; f; f = f.sibling) {
+      if (typeof f.type === "string") return f.stateNode instanceof Element ? f.stateNode : undefined;
+      const inner = firstHost(f);
+      if (inner) return inner;
+    }
+  };
+  const isElement = (v: any): boolean => (Array.isArray(v) ? v.some(isElement) : typeof v?.$$typeof === "symbol");
+  const storyTitle = (): string | undefined => {
+    const id = new URLSearchParams(location.search).get("id");
+    return (id && store()?.storyIndex?.entries?.[id]?.title) || preview()?.currentRender?.story?.title;
+  };
+
+  /** Root element -> Storybook title and props of every nested component in `scope`. */
+  const nestedComponents = (scope: Element): Map<Element, Nested> => {
+    const found = new Map<Element, Nested>();
+    const config = nestedConfig();
+    if (!config) return found;
+    if (config.attr) {
+      for (const el of scope.querySelectorAll(`[${CSS.escape(config.attr)}]`)) {
+        const title = el.getAttribute(config.attr);
+        if (title) found.set(el, { title, props: {} });
+      }
+    }
+    if (config.fiber && titles?.size) {
+      const map = titles;
+      const start = [scope, ...scope.querySelectorAll("*")].find((el) => fiberOf(el));
+      let root = start && fiberOf(start);
+      while (root?.return) root = root.return;
+      const walk = (fiber: any) => {
+        for (let f = fiber; f; f = f.sibling) {
+          const t = f.type;
+          const title = t && typeof t !== "string" ? (map.get(t) ?? map.get(unwrap(t))) : undefined;
+          const props = f.memoizedProps ?? {};
+          // a component given other elements to show (a Card's body, an icon prop) differs from its own story
+          // by more than its texts: it stays drawn as it is, with the components inside it as instances
+          const slots = Object.values(props).some(isElement);
+          const el = title && !slots ? firstHost(f) : undefined;
+          if (el && !found.has(el)) {
+            const scalars: Record<string, string> = {};
+            for (const [k, v] of Object.entries(props)) {
+              if (k !== "children" && ["string", "number", "boolean"].includes(typeof v)) scalars[k] = String(v);
+            }
+            found.set(el, { title: title!, props: scalars });
+          }
+          walk(f.child);
+        }
+      };
+      if (root) walk(root);
+    }
+    // the story's own component is what is being captured, not an instance in it
+    const own = storyTitle();
+    const outermost = [...found].filter(([el, n]) => {
+      if (n.title !== own) return false;
+      for (let p = el.parentElement; p; p = p.parentElement) if (found.has(p)) return false;
+      return true;
+    });
+    for (const [el] of outermost) found.delete(el);
+    return found;
+  };
+
+  const textsOf = (layers: any[], out: string[] = []) => {
+    for (const l of layers) {
+      if (l.type === "TEXT" && typeof l.characters === "string") out.push(l.characters);
+      if (l.children) textsOf(l.children, out);
+    }
+    return out;
+  };
+
+  /**
+   * Wraps a nested component's frame in an INSTANCE layer. The frame stays as its only child: walkers (images,
+   * theme tuples, the crop) still see it, and an importer that cannot make the instance draws it as it was.
+   */
+  const applyNested = (layers: any[], nested: Map<Element, Nested>) => {
+    if (!nested.size) return;
+    layers.forEach((layer, i) => {
+      if (layer.children) applyNested(layer.children, nested);
+      const n = layer.type === "FRAME" && layer.ref instanceof Element ? nested.get(layer.ref) : undefined;
+      if (!n) return;
+      const { x, y, opacity } = layer;
+      layers[i] = {
+        type: "INSTANCE",
+        ref: layer.ref,
+        name: n.title.split("/").at(-1),
+        component: n.title,
+        props: n.props,
+        texts: textsOf([layer]),
+        x,
+        y,
+        width: layer.width,
+        height: layer.height,
+        clipsContent: false,
+        ...(opacity !== undefined && { opacity }),
+        children: [{ ...layer, x: 0, y: 0, opacity: undefined }],
+      };
+    });
+  };
+
   const stripRefs = (layers: any[]) => {
     for (const layer of layers) {
       delete layer.ref;
@@ -645,8 +790,10 @@ export function installHelpers() {
       const removeForms = standInForms(target);
       let layers: any[];
       let styles: ReturnType<typeof textStyles>;
+      let nested: Map<Element, Nested>;
       try {
         styles = textStyles(target);
+        nested = nestedComponents(target);
         const [page] = withRgbComputedStyle(() => window.htmlToFigma.htmlToFigma(target, true));
         layers = page?.children ?? [];
       } finally {
@@ -656,6 +803,8 @@ export function installHelpers() {
       if (!layers.length) return { kind: "empty" };
       applyTextStyles(layers, styles);
       applyOpacities(layers);
+      // before auto layout: an instance is an item of the flex row it sits in
+      applyNested(layers, nested);
       applyAutoLayout(layers);
       stripRefs(layers);
       // The variant is cropped to what is actually drawn. Stories render inside a full-width, often fixed-height
@@ -744,6 +893,7 @@ export function installHelpers() {
       await sleep(50);
     }
     await document.fonts.ready;
+    if (nestedConfig()?.fiber) await Promise.race([loadTitles(), sleep(15_000)]);
     // an <img> without a set size has no box until it loads, and html-to-figma skips boxes without size
     await Promise.all(
       [...document.images]

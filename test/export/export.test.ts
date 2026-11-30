@@ -85,7 +85,9 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
   });
 
   it("exports args variants, per-story fallbacks, SVGs, portals and theme tokens", { timeout: 120_000 }, async () => {
-    const result = ExportFile.parse(await exportStorybook({ url, auth: AUTH, concurrency: 2 }));
+    const result = ExportFile.parse(
+      await exportStorybook({ url, auth: AUTH, concurrency: 2, nested: { attr: "data-ic" } }),
+    );
     const byTitle = Object.fromEntries(result.components.map((c) => [c.title, c]));
 
     expect(result.tokens.themes).toEqual(["light", "dark"]);
@@ -211,6 +213,24 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(go.layout).toMatchObject({ direction: "HORIZONTAL", width: "HUG" });
     expect((go.children?.[0] as LayoutLayer).type).toBe("TEXT");
     expect((plainButton.layers as LayoutLayer[])[0].layout).toMatchObject({ width: "HUG" });
+
+    // components of other stories become INSTANCE layers, found through the fibers (or the data-ic attribute);
+    // the story's own component and a Button given an icon element stay drawn as they are
+    type Instance = LayoutLayer & { component?: string; props?: Record<string, string>; texts?: string[] };
+    const confirm = flat(byTitle["Layout/Confirm"].variants[0].layers) as Instance[];
+    const instances = confirm.filter((l) => l.type === "INSTANCE");
+    expect(instances.map((l) => [l.component, l.props, l.texts])).toEqual([
+      ["Example/Badge", { tone: "error", strong: "false", label: "Failed" }, ["Failed"]],
+      ["Example/Badge", {}, ["Tagged"]],
+      ["Example/Button", { variant: "primary" }, ["Cancel"]],
+      ["Example/Button", {}, ["Delete"]],
+    ]);
+    // the drawn subtree stays as the only child, at the instance's own origin
+    expect(instances[2].children).toHaveLength(1);
+    expect(instances[2].children![0]).toMatchObject({ type: "FRAME", x: 0, y: 0, width: instances[2].width });
+    expect(texts(byTitle["Layout/Confirm"].variants[0].layers).map((t) => t.characters)).toContain("Go");
+    // an instance is an item of the flex row it sits in
+    expect(instances[2].layoutChild).toMatchObject({ absolute: false });
 
     const reasons = Object.fromEntries(result.report.skipped.map((s) => [s.id, s.reason]));
     expect(Object.entries(reasons).find(([id]) => id.endsWith("missing.png"))?.[1]).toMatch(/could not be fetched/);

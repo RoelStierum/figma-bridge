@@ -26,6 +26,8 @@ export const SyncComponent = z.object({
   category: z.string(),
   name: z.string(),
   variants: z.array(SyncVariant).min(1),
+  /** Titles of the components its variants hold instances of (INSTANCE layers). */
+  uses: z.array(z.string()).default([]),
 });
 export type SyncComponent = z.infer<typeof SyncComponent>;
 
@@ -105,6 +107,7 @@ export function fromExport(json: unknown): SyncPayload {
       title: c.title,
       category: c.category,
       name: c.name,
+      uses: [...new Set(c.variants.flatMap((v) => instanceTitles(v.layers ?? [])))].sort(),
       variants: c.variants.map((v) => {
         const props = Object.keys(v.props).length ? v.props : { Story: v.storyName };
         return {
@@ -123,6 +126,68 @@ export function fromExport(json: unknown): SyncPayload {
     }));
 
   return SyncPayload.parse({ themes, tokens, radii, components, images: file.images });
+}
+
+type LayerLike = { type?: unknown; component?: unknown; children?: unknown[] };
+
+/** The component titles of every INSTANCE layer, nested ones included. */
+export function instanceTitles(layers: readonly unknown[], out: string[] = []): string[] {
+  for (const layer of layers as LayerLike[]) {
+    if (layer?.type === "INSTANCE" && typeof layer.component === "string") out.push(layer.component);
+    if (Array.isArray(layer?.children)) instanceTitles(layer.children, out);
+  }
+  return out;
+}
+
+export const instanceEdge = (from: string, to: string) => `${from}\u0000${to}`;
+
+/**
+ * The order to build components in, so each one's nested components exist before it does. An instance that would
+ * close a cycle (a component inside itself, or A in B in A) is listed in `blocked` as `instanceEdge(from, to)`;
+ * that layer is drawn as it was exported instead.
+ */
+export function buildOrder(components: readonly { title: string; uses: readonly string[] }[]) {
+  const index = new Map(components.map((c, i) => [c.title, i]));
+  const state = new Map<string, "visiting" | "done">();
+  const order: number[] = [];
+  const blocked = new Set<string>();
+  const visit = (i: number) => {
+    const { title, uses } = components[i];
+    state.set(title, "visiting");
+    for (const used of uses) {
+      const j = index.get(used);
+      if (used === title || state.get(used) === "visiting") blocked.add(instanceEdge(title, used));
+      else if (j !== undefined && !state.has(used)) visit(j);
+    }
+    state.set(title, "done");
+    order.push(i);
+  };
+  components.forEach((c, i) => {
+    if (!state.has(c.title)) visit(i);
+  });
+  return { order, blocked };
+}
+
+/**
+ * Which variant an instance should show: the one whose variant properties agree with most of the rendered props,
+ * then the one with most texts equal at the same position, then the first.
+ */
+export function pickVariant(
+  variants: readonly { props: Record<string, string>; texts: readonly string[] }[],
+  props: Record<string, string>,
+  texts: readonly string[],
+): number {
+  let best = 0;
+  let bestScore = [-1, -1];
+  variants.forEach((v, i) => {
+    const byProps = Object.entries(v.props).filter(([k, value]) => props[k] === value).length;
+    const byTexts = v.texts.filter((t, j) => texts[j] === t).length;
+    if (byProps > bestScore[0] || (byProps === bestScore[0] && byTexts > bestScore[1])) {
+      best = i;
+      bestScore = [byProps, byTexts];
+    }
+  });
+  return best;
 }
 
 /** A variant component already in the file, read from its plugin data. */

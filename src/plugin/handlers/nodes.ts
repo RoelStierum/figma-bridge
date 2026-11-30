@@ -332,14 +332,21 @@ export async function createPage(input: OpInput<"create_page">) {
 export async function setText(input: OpInput<"set_text">) {
   const node = await requireNode(input.id);
   if (node.type !== "TEXT") throw new BridgeError("INVALID_INPUT", `${node.type} is not a text layer`);
+  await replaceText(node, input.text);
+  return summarize(node);
+}
+
+/**
+ * Sets a text layer's characters. A single line in a fixed-width box (most synced components) would be cut off: it
+ * sizes to its text, and the fixed-width frames up to the instance or component it sits in widen by the same amount.
+ */
+export async function replaceText(node: TextNode, text: string) {
   // every font used in the layer must be loaded before its characters can change
   const fonts = node.characters.length ? node.getRangeAllFontNames(0, node.characters.length) : [];
   await Promise.all((fonts.length ? fonts : [node.fontName as FontName]).map((f) => figma.loadFontAsync(f)));
   const before = node.width;
-  node.characters = input.text;
-  // A single line in a fixed-width box (most synced components) would be cut off: let it size to its text and
-  // widen the fixed-width frames up to the instance or component it sits in by the same amount.
-  if (node.textAutoResize !== "HEIGHT" || !input.text.includes("\n")) {
+  node.characters = text;
+  if (node.textAutoResize !== "HEIGHT" || !text.includes("\n")) {
     if (node.textAutoResize === "NONE" || node.textAutoResize === "TRUNCATE") node.textAutoResize = "WIDTH_AND_HEIGHT";
     if (node.textAutoResize === "HEIGHT" && node.height > (node.fontSize === figma.mixed ? 14 : node.fontSize) * 2) {
       node.textAutoResize = "WIDTH_AND_HEIGHT";
@@ -357,5 +364,4 @@ export async function setText(input: OpInput<"set_text">) {
       if (p.type === "INSTANCE" || p.type === "COMPONENT") break;
     }
   }
-  return summarize(node);
 }

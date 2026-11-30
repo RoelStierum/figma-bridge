@@ -85,7 +85,83 @@
     <script>
       const RED_PIXEL =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+      // A tiny React: a story can return an element tree, mounted with fibers the way react-dom leaves them on the DOM
+      // (`__reactFiber$…` on each element, with type, memoizedProps, child, sibling, return and stateNode).
+      // A host element's kids are its children; a component's kids are what it renders, its props are what it got.
+      const h = (type, props, ...kids) => ({
+        $$typeof: Symbol.for("react.element"),
+        type,
+        props: typeof type === "string" && kids.length ? { ...props, children: kids } : props,
+        kids,
+      });
+      function mount(node, el, parent) {
+        if (typeof node === "string") return void el.append(node);
+        const fiber = { type: node.type, memoizedProps: node.props, return: parent, child: null, sibling: null };
+        let into = el;
+        if (typeof node.type === "string") {
+          into = document.createElement(node.type);
+          for (const [k, v] of Object.entries(node.props)) if (k !== "children") into.setAttribute(k, v);
+          into.__reactFiber$fixture = fiber;
+          fiber.stateNode = into;
+          el.append(into);
+        }
+        let last = null;
+        for (const kid of node.kids) {
+          const child = mount(kid, into, fiber);
+          if (!child) continue;
+          if (last) last.sibling = child;
+          else fiber.child = child;
+          last = child;
+        }
+        return fiber;
+      }
+      function Badge() {}
+      function Button() {}
+      function Confirm() {}
+      const MemoBadge = { $$typeof: Symbol.for("react.memo"), type: Badge };
+      const ForwardButton = { $$typeof: Symbol.for("react.forward_ref"), render: Button };
+      const components = { "Example/Badge": Badge, "Example/Button": ForwardButton, "Layout/Confirm": Confirm };
+
       const stories = {
+        // nested components: the Badge and two Buttons become instances; the Button given an icon element stays
+        // drawn as it is, and the span marked with data-ic becomes a Badge instance through the attribute
+        "layout-confirm--default": {
+          title: "Layout/Confirm",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            h(
+              Confirm,
+              { title: "Delete this record?", children: h("form", {}) },
+              h(
+                "div",
+                { style: "display: flex; flex-direction: column; gap: 8px; width: 280px; padding: 12px" },
+                h("span", {}, "Delete this record?"),
+                h(
+                  MemoBadge,
+                  { tone: "error", strong: false, label: "Failed" },
+                  h("span", { class: "badge tone-error" }, "Failed"),
+                ),
+                h("span", { class: "badge tone-info", "data-ic": "Example/Badge" }, "Tagged"),
+                h(
+                  "div",
+                  { style: "display: flex; gap: 8px" },
+                  h(
+                    ForwardButton,
+                    { variant: "primary", onClick: () => {}, children: "Cancel" },
+                    h("button", { class: "btn" }, h("span", {}, "Cancel")),
+                  ),
+                  h(ForwardButton, { children: "Delete" }, h("button", { class: "btn" }, h("span", {}, "Delete"))),
+                  h(
+                    ForwardButton,
+                    { icon: h("i", {}), children: "Go" },
+                    h("button", { class: "btn" }, h("span", {}, "Go")),
+                  ),
+                ),
+              ),
+            ),
+        },
         "example-badge--default": {
           title: "Example/Badge",
           name: "Default",
@@ -255,6 +331,17 @@
         currentRender: { phase: "preparing" },
         storyStoreValue: {
           loadStory: async ({ storyId: id }) => ({ ...stories[id], id }),
+          storyIndex: {
+            entries: Object.fromEntries(
+              Object.entries(stories).map(([id, s]) => [
+                id,
+                { id, title: s.title, name: s.name, type: "story", importPath: `./${s.title}.stories.js` },
+              ]),
+            ),
+          },
+          loadCSFFileByStoryId: async (id) => ({
+            meta: { title: stories[id].title, component: components[stories[id].title] },
+          }),
           projectAnnotations: {
             globalTypes: { theme: { toolbar: { items: [{ value: "light" }, { value: "dark" }] } } },
           },
@@ -269,7 +356,12 @@
           document.documentElement.dataset.theme = globals.theme;
           document.querySelectorAll(".dialog").forEach((el) => el.remove());
           const root = document.getElementById("storybook-root");
-          root.innerHTML = story.render(args);
+          const out = story.render(args);
+          root.innerHTML = typeof out === "string" ? out : "";
+          if (typeof out !== "string") {
+            const hostRoot = { type: null, stateNode: root };
+            hostRoot.child = mount(out, root, hostRoot);
+          }
           if (story.play) {
             preview.currentRender = { phase: "playing" };
             await story.play(root);

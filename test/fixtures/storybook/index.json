@@ -92,6 +92,13 @@
       "type": "story",
       "tags": ["dev"]
     },
+    "layout-confirm--default": {
+      "id": "layout-confirm--default",
+      "title": "Layout/Confirm",
+      "name": "Default",
+      "type": "story",
+      "tags": ["dev"]
+    },
     "layout-toolbar--default": {
       "id": "layout-toolbar--default",
       "title": "Layout/Toolbar",

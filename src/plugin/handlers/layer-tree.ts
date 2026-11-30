@@ -4,7 +4,8 @@ import { fontStyle, kindFallback } from "../../shared/fonts.js";
 import type { Layer, OpInput } from "../../shared/ops.js";
 import { BridgeError } from "../../shared/protocol.js";
 import type { OpContext } from "../messages.js";
-import { loadFont } from "./nodes.js";
+import { pickVariant } from "../../shared/sync.js";
+import { loadFont, replaceText } from "./nodes.js";
 import { requireContainer, summarize } from "./read.js";
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -91,9 +92,13 @@ export interface Build {
   created: number;
   fallbacks: Set<string>;
   skipped: number;
-  solids: SolidSlot[];
-  radii: RadiusSlot[];
+  /** Undefined where a paint or radius of the layers went into an instance, which keeps its component's own. */
+  solids: (SolidSlot | undefined)[];
+  radii: (RadiusSlot | undefined)[];
   images: ImageStore;
+  /** The synced component an INSTANCE layer may become, by Storybook title; without one it is drawn as exported. */
+  componentFor?: (title: string) => ComponentNode | ComponentSetNode | undefined;
+  instances: number;
 }
 
 export const imageStore = (sources: Record<string, ImageAsset> = {}): ImageStore => ({ sources, hashes: new Map() });
@@ -105,6 +110,7 @@ export const newBuild = (images: ImageStore = imageStore()): Build => ({
   solids: [],
   radii: [],
   images,
+  instances: 0,
 });
 
 /** Records every radius field the layer sets, in RADIUS_FIELDS order, like the export's radiusTuples. */
@@ -220,6 +226,7 @@ function fitText(node: TextNode, box: { x: number; y: number; width: number; hei
  * parent; only the top level is shifted by `offset` so the tree starts at 0,0.
  */
 async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset: Vector, build: Build) {
+  if (layer.type === "INSTANCE" && (await buildInstance(layer, parent, offset, build))) return;
   let node: SceneNode;
   // an <img src="….svg"> keeps its vectors; scaled to the box below rather than stretched by resize
   const svg = layer.type === "RECTANGLE" ? svgImage(layer, build.images) : undefined;
@@ -264,6 +271,80 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset
     for (const child of layer.children) await buildLayer(child, node, { x: 0, y: 0 }, build);
     if (node.type === "FRAME" && layer.layout) autoLayout(node, layer, box, build);
   }
+}
+
+const textsIn = (node: ChildrenMixin) => node.findAll((n) => n.type === "TEXT") as TextNode[];
+
+function variantProps(component: ComponentNode): Record<string, string> {
+  try {
+    return component.variantProperties ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The theme slots of layers that went into an instance: kept in line with the export's tuples, never bound. */
+function skipSlots(layers: readonly Layer[], build: Build) {
+  for (const layer of layers) {
+    for (const field of ["fills", "strokes"] as const) {
+      const list = layer[field];
+      if (Array.isArray(list)) for (const p of list) if ((p as Paint)?.type === "SOLID") build.solids.push(undefined);
+    }
+    for (const field of RADIUS_FIELDS) if (num(layer[field]) !== undefined) build.radii.push(undefined);
+    skipSlots(layer.children ?? [], build);
+  }
+}
+
+/**
+ * An INSTANCE layer as an instance of its synced component: the variant its props and texts pick, its texts set,
+ * sized like the browser drew it. False (and nothing created) when there is no such component, or when the variant
+ * has a different number of texts: then the content differs from the component's own story and is drawn as exported.
+ */
+async function buildInstance(layer: Layer, parent: BaseNode & ChildrenMixin, offset: Vector, build: Build) {
+  const main = typeof layer.component === "string" ? build.componentFor?.(layer.component) : undefined;
+  if (!main) return false;
+  const variants =
+    main.type === "COMPONENT_SET" ? main.children.filter((c): c is ComponentNode => c.type === "COMPONENT") : [main];
+  const texts = Array.isArray(layer.texts) ? layer.texts.filter((t): t is string => typeof t === "string") : [];
+  const props = (layer.props ?? {}) as Record<string, string>;
+  const candidates = variants.map((v) => ({ props: variantProps(v), texts: textsIn(v).map((t) => t.characters) }));
+  if (!candidates.length) return false;
+  const pick = pickVariant(candidates, props, texts);
+  if (candidates[pick].texts.length !== texts.length) return false;
+
+  const instance = variants[pick].createInstance();
+  parent.appendChild(instance);
+  try {
+    for (const [i, node] of textsIn(instance).entries()) {
+      if (node.characters !== texts[i]) await replaceText(node, texts[i]);
+    }
+  } catch {
+    // a font Figma cannot load: the texts cannot change
+    instance.remove();
+    return false;
+  }
+  const opacity = num(layer.opacity);
+  if (opacity !== undefined) instance.opacity = opacity;
+  instance.x = (num(layer.x) ?? 0) - offset.x;
+  instance.y = (num(layer.y) ?? 0) - offset.y;
+  const width = Math.max(num(layer.width) ?? 1, 0.01);
+  const height = Math.max(num(layer.height) ?? 1, 0.01);
+  if (instance.layoutMode === "NONE") instance.resize(width, height);
+  else {
+    // auto layout hugs its content, which already follows the texts; only a box the browser drew larger is kept
+    const wider = width > instance.width + 0.5;
+    const taller = height > instance.height + 0.5;
+    if (wider || taller) {
+      const { layoutSizingHorizontal: h, layoutSizingVertical: v } = instance;
+      instance.resize(wider ? width : instance.width, taller ? height : instance.height);
+      if (!wider && h === "HUG") instance.layoutSizingHorizontal = h;
+      if (!taller && v === "HUG") instance.layoutSizingVertical = v;
+    }
+  }
+  skipSlots(layer.children ?? [], build);
+  build.created++;
+  build.instances++;
+  return true;
 }
 
 /**
