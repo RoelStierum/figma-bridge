@@ -26,7 +26,11 @@ const configs = [
     platform: "node",
     format: "esm",
     target: "node22",
-    packages: "external",
+    // one self-contained file, so `npx` installs nothing else; ws is CommonJS and needs a real `require`
+    external: ["bufferutil", "utf-8-validate"],
+    banner: {
+      js: "#!/usr/bin/env node\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+    },
   },
   {
     entryPoints: ["src/plugin/code.ts"],

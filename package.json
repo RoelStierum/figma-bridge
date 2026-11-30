@@ -1,11 +1,24 @@
 {
-  "name": "figma-bridge",
+  "name": "figma-bridge-mcp",
   "version": "0.1.0",
-  "private": true,
-  "description": "Local MCP server that reads and writes Figma files through a private development plugin",
+  "description": "Free, self-hosted Figma MCP server: no API key, no rate limits, plus a Storybook-to-Figma sync",
+  "keywords": [
+    "mcp",
+    "figma",
+    "figma-plugin",
+    "model-context-protocol",
+    "storybook",
+    "claude"
+  ],
   "license": "MIT",
   "repository": "github:RoelStierum/figma-bridge",
   "type": "module",
+  "bin": {
+    "figma-bridge-mcp": "dist/server.js"
+  },
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -13,21 +26,17 @@
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
     "start": "node dist/server.js",
-    "token": "node dist/server.js --print-token",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.plugin.json",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "ws": "8.23.1",
-    "zod": "4.6.7"
+    "format:check": "prettier --check .",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
     "@figma/plugin-typings": "1.143.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^22.0.0",
     "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
@@ -36,6 +45,8 @@
     "prettier": "3.10.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
   }
 }
