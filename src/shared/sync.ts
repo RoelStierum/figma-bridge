@@ -1,11 +1,9 @@
 import { z } from "zod";
+import { ExportFile } from "../export/format.js";
 import { HEX_PATTERN } from "./color.js";
 import { variantName } from "./components.js";
 
-/**
- * What the plugin receives for a sync. It is derived from the export file (`npm run export`) by `fromExport`,
- * which mirrors the export schema in src/export/format.ts until both sides share one schema.
- */
+/** What the plugin receives for a sync, derived from the export file by `fromExport`. */
 export const SyncVariant = z.object({
   storyId: z.string(),
   /** Stable identity next to storyId: one story can produce several variants (an argTypes matrix). */
@@ -63,61 +61,48 @@ export function normalizeHex(hex: string): string | undefined {
 
 const tupleKey = (values: readonly string[]) => values.map((v) => normalizeHex(v) ?? v).join("|");
 
-const record = (v: unknown): Record<string, unknown> =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-const text = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
-const positive = (v: unknown) => (typeof v === "number" && v > 0 ? v : 1);
-
 /** Variant identity: the props in a fixed order, so reordering argTypes does not create new variants. */
 export function variantKey(props: Record<string, string>): string {
   const sorted = Object.fromEntries(Object.entries(props).sort(([a], [b]) => a.localeCompare(b)));
   return Object.keys(sorted).length ? variantName(sorted) : "";
 }
 
-/** The export file (src/export/format.ts) as a sync payload. Tolerates missing optional parts. */
+/** The export file (`npm run export`, schema in src/export/format.ts) as a sync payload. */
 export function fromExport(json: unknown): SyncPayload {
-  const file = record(json);
-  const tokens = record(file.tokens);
-  const themes = Array.isArray(tokens.themes) ? tokens.themes.filter((t): t is string => typeof t === "string") : [];
-  const values = record(tokens.values);
+  const file = ExportFile.parse(json);
+  const { themes, values } = file.tokens;
 
-  const colorTokens = Object.entries(values)
+  const tokens = Object.entries(values)
     .map(([name, perTheme]) => ({
       name: name.replace(/^--/, ""),
-      values: themes.map((t) => normalizeHex(text(record(perTheme)[t])) ?? ""),
+      values: themes.map((t) => normalizeHex(perTheme[t] ?? "") ?? ""),
     }))
     .filter((t) => themes.length > 0 && t.values.every(Boolean))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const components = (Array.isArray(file.components) ? file.components : []).map((raw) => {
-    const c = record(raw);
-    const title = text(c.title);
-    const variants = (Array.isArray(c.variants) ? c.variants : []).map((rawVariant) => {
-      const v = record(rawVariant);
-      const storyId = text(v.storyId);
-      const props = Object.fromEntries(Object.entries(record(v.props)).map(([k, p]) => [k, String(p)]));
-      if (!Object.keys(props).length) props.Story = text(v.storyName, storyId);
-      return {
-        storyId,
-        variantKey: variantKey(props),
-        props,
-        layers: Array.isArray(v.layers) && v.kind !== "svg" ? v.layers : undefined,
-        svg: typeof v.svg === "string" && v.kind !== "layers" ? v.svg : undefined,
-        colorTuples: Array.isArray(v.colorTuples) ? (v.colorTuples as (string[] | null)[]) : undefined,
-        width: positive(v.width),
-        height: positive(v.height),
-        hash: text(v.hash),
-      };
-    });
-    return {
-      title,
-      category: text(c.category, title.split("/")[0] || "Components"),
-      name: text(c.name, title.split("/").pop() || title),
-      variants,
-    };
-  });
+  const components = file.components
+    .filter((c) => c.variants.length)
+    .map((c) => ({
+      title: c.title,
+      category: c.category,
+      name: c.name,
+      variants: c.variants.map((v) => {
+        const props = Object.keys(v.props).length ? v.props : { Story: v.storyName };
+        return {
+          storyId: v.storyId,
+          variantKey: variantKey(props),
+          props,
+          layers: v.kind === "layers" ? v.layers : undefined,
+          svg: v.kind === "svg" ? v.svg : undefined,
+          colorTuples: v.colorTuples,
+          width: Math.max(v.width, 1),
+          height: Math.max(v.height, 1),
+          hash: v.hash,
+        };
+      }),
+    }));
 
-  return SyncPayload.parse({ themes, tokens: colorTokens, components: components.filter((c) => c.variants.length) });
+  return SyncPayload.parse({ themes, tokens, components });
 }
 
 /** A variant component already in the file, read from its plugin data. */

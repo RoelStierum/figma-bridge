@@ -69,6 +69,7 @@ const exportFile = {
           storyId: "feedback-spinner--default",
           storyName: "Default",
           props: {},
+          args: {},
           kind: "svg",
           svg: "<svg/>",
           width: 16,
@@ -100,13 +101,19 @@ describe("fromExport", () => {
     expect(spinner.variants[0].props).toEqual({ Story: "Default" });
   });
 
-  it("tolerates a file without tokens or optional parts", () => {
-    const minimal = fromExport({
-      components: [{ title: "A/B", variants: [{ storyId: "a-b--x", props: { Story: "X" }, hash: "1" }] }],
+  it("rejects a file that does not follow the export format", () => {
+    expect(() => fromExport({ components: [{ title: "A/B", variants: [] }] })).toThrow();
+  });
+
+  it("drops components without variants and keeps zero-size variants at least 1px", () => {
+    const empty = { ...exportFile.components[1], title: "Empty/X", variants: [] };
+    const zero = { ...exportFile.components[1].variants[0], width: 0, height: 0 };
+    const payload = fromExport({
+      ...exportFile,
+      components: [empty, { ...exportFile.components[1], variants: [zero] }],
     });
-    expect(minimal.tokens).toEqual([]);
-    expect(minimal.components[0]).toMatchObject({ category: "A", name: "B" });
-    expect(minimal.components[0].variants[0]).toMatchObject({ width: 1, height: 1 });
+    expect(payload.components.map((c) => c.title)).toEqual(["Feedback/Spinner"]);
+    expect(payload.components[0].variants[0]).toMatchObject({ width: 1, height: 1 });
   });
 
   it("rejects something that is not an export", () => {

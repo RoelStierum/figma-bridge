@@ -145,7 +145,7 @@ The free Starter plan allows one mode per variable collection. When a second mod
 
 Turn any Storybook 8+ into real Figma components in two steps.
 
-1. **Export.** Run `npm run export` with `STORYBOOK_URL` set (see [Configuration](#configuration)). It renders every story in Playwright, converts the DOM to Figma layers with `@builder.io/html-to-figma`, and writes `exports/figma-export.json`.
+1. **Export.** In a clone of this repo, run `npm install` and `npx playwright install chromium`, then `npm run export` with `STORYBOOK_URL` set (see [Configuration](#configuration)). It renders every story in Playwright, converts the DOM to Figma layers with `@builder.io/html-to-figma`, and writes `exports/figma-export.json`. A Storybook with about 500 stories takes around 5 minutes.
 2. **Sync.** Ask your agent: _"sync `exports/figma-export.json` into Figma"_. That calls `sync_storybook` with the file path or a URL. Pass `dryRun` to see what would change first.
 
 The sync does the following:
@@ -166,6 +166,10 @@ There is no "run arbitrary JS" tool unless you set `FIGMA_BRIDGE_ALLOW_EVAL=1`.
 | `FIGMA_BRIDGE_ALLOW_EVAL` | off        | Registers the `eval` tool                              |
 | `STORYBOOK_URL`           |            | Storybook to export                                    |
 | `STORYBOOK_AUTH`          |            | `user:password` for a Storybook behind Basic auth      |
+| `STORYBOOK_INCLUDE`       | all        | Comma-separated title prefixes to export               |
+| `STORYBOOK_EXCLUDE`       |            | Comma-separated title prefixes to skip                 |
+| `STORYBOOK_CONCURRENCY`   | `4`        | Stories rendered in parallel                           |
+| `STORYBOOK_THEME_GLOBAL`  | `theme`    | The Storybook global that switches themes              |
 
 The token is saved in `%APPDATA%/figma-bridge/token` on Windows and in `~/.config/figma-bridge/token` elsewhere. When two clients start the server, the first one owns the port and the second one answers `NOT_CONNECTED`.
 
