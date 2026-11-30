@@ -197,6 +197,21 @@
             `<path d="M8 3v6M8 12v1" stroke-width="2"/></svg></span>` +
             `</div>`,
         },
+        // a flex row becomes auto layout: gap, padding (plus border), a growing title and an absolute badge
+        "layout-toolbar--default": {
+          title: "Layout/Toolbar",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<div style="position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 10px; ` +
+            `width: 300px; box-sizing: border-box; border: 1px solid #71717a; background: rgb(30, 58, 138)">` +
+            `<span style="width: 16px; height: 16px; background: rgb(220, 38, 38)"></span>` +
+            `<span style="flex-grow: 1; color: #fff">Toolbar</span>` +
+            `<button class="btn">Go</button>` +
+            `<span style="position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; background: #fff"></span>` +
+            `</div>`,
+        },
         "overlays-dialog--open": {
           title: "Overlays/Dialog",
           name: "Open",

@@ -188,6 +188,30 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     ).toContain("<svg");
     expect(new Set(refs.map((p) => p.imageRef)).size).toBe(2);
 
+    // the flex row is auto layout: its background is the frame's own fill, children in DOM order with their roles
+    type LayoutLayer = Box & { layout?: Record<string, unknown>; layoutChild?: Record<string, unknown> };
+    const [toolbar] = byTitle["Layout/Toolbar"].variants[0].layers as LayoutLayer[];
+    expect(toolbar.layout).toMatchObject({
+      direction: "HORIZONTAL",
+      itemSpacing: 8,
+      padding: { top: 7, right: 11, bottom: 7, left: 11 },
+      primary: "MIN",
+      counter: "CENTER",
+      width: "FIXED",
+    });
+    expect(toolbar.fills?.[0]?.color?.r).toBeCloseTo(30 / 255, 2);
+    expect(toolbar.children?.map((c) => (c as LayoutLayer).layoutChild)).toEqual([
+      { absolute: false, grow: false, stretch: false },
+      { absolute: false, grow: true, stretch: false },
+      { absolute: false, grow: false, stretch: false },
+      { absolute: true, grow: false, stretch: false },
+    ]);
+    // the button hugs its label, and the label's own box hugs its text
+    const go = toolbar.children![2] as LayoutLayer;
+    expect(go.layout).toMatchObject({ direction: "HORIZONTAL", width: "HUG" });
+    expect((go.children?.[0] as LayoutLayer).type).toBe("TEXT");
+    expect((plainButton.layers as LayoutLayer[])[0].layout).toMatchObject({ width: "HUG" });
+
     const reasons = Object.fromEntries(result.report.skipped.map((s) => [s.id, s.reason]));
     expect(Object.entries(reasons).find(([id]) => id.endsWith("missing.png"))?.[1]).toMatch(/could not be fetched/);
     expect(reasons["example-badge--behaviour"]).toBe("tagged !dev");

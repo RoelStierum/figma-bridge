@@ -278,13 +278,133 @@ export function installHelpers() {
     });
     for (const layer of layers) {
       const el = layer.ref;
-      delete layer.ref;
       if (el instanceof Element && !done.has(el)) {
         done.add(el);
         const opacity = Number(getComputedStyle(el).opacity);
         if (opacity > 0 && opacity < 1) layer.opacity = (layer.opacity ?? 1) * opacity;
       }
       if (layer.children) applyOpacities(layer.children, el instanceof Node ? el : parent, done);
+    }
+  };
+
+  const px = (v: string) => parseFloat(v) || 0;
+  const NO_REF = (l: any) => !(l.ref instanceof Node);
+
+  /**
+   * A flex container becomes Figma auto layout, so the component resizes and grows with longer text the way the
+   * browser reflows it. html-to-figma gives each element a frame whose first child is a ref-less rectangle with
+   * the element's own background; that rectangle becomes the frame's fill so it does not count as an item.
+   * Containers Figma cannot reproduce exactly (see flexLayout) stay static.
+   */
+  const applyAutoLayout = (layers: any[]) => {
+    const flexLayout = (window as any).__flexLayout as
+      ((c: unknown, items: unknown[]) => { layout: unknown; items: unknown[] } | null) | undefined;
+    if (!flexLayout) return;
+    for (const layer of layers) {
+      if (layer.children) applyAutoLayout(layer.children);
+      const el = layer.ref;
+      if (layer.type !== "FRAME" || !(el instanceof Element) || !layer.children?.length) continue;
+      const cs = getComputedStyle(el);
+      const kids: any[] = layer.children;
+      const head = kids[0];
+      const bg =
+        head?.type === "RECTANGLE" && NO_REF(head) && !head.x && !head.y && head.width === layer.width
+          ? head
+          : undefined;
+      const items = bg ? kids.slice(1) : kids;
+      // the flex item each layer draws: its own element, the element of text that got no frame of its own (a span
+      // without a background), or none for text directly in the container. Two layers of one item: not a flex row.
+      const flexItems = items.map((it) => {
+        if (!(it.ref instanceof Node)) return undefined;
+        const own = it.ref instanceof Element ? it.ref : it.ref.parentElement;
+        return own === el ? null : own?.parentElement === el ? own : undefined;
+      });
+      const owners = flexItems.filter(Boolean);
+      if (!items.length || flexItems.includes(undefined) || new Set(owners).size !== owners.length) continue;
+      // frameless text in a wider item that does not grow would sit at the item's start, not where the browser drew it
+      const misplaced = items.some((it, i) => {
+        const own = flexItems[i];
+        if (it.type !== "TEXT" || !own) return false;
+        const r = own.getBoundingClientRect();
+        const grows = px(getComputedStyle(own).flexGrow) > 0;
+        return !grows && (Math.abs(r.width - (it.width ?? 0)) > 1.5 || Math.abs(r.height - (it.height ?? 0)) > 1.5);
+      });
+      if (misplaced) continue;
+      // a box around one line of text (a button label, a chip) hugs it like a one-item row, so a longer label
+      // grows it; the height stays the browser's, with the text centred in it as fitText does
+      const line = px(cs.lineHeight) || px(cs.fontSize) * 1.4;
+      const textBox =
+        !/flex|grid/.test(cs.display) && items.length === 1 && items[0].type === "TEXT" && items[0].height < line * 1.6;
+      if (!/flex/.test(cs.display) && !textBox) continue;
+      const justify = /center/.test(cs.textAlign) ? "center" : /right|end/.test(cs.textAlign) ? "flex-end" : "normal";
+      const spec = flexLayout(
+        {
+          display: textBox ? "flex" : cs.display,
+          direction: textBox ? "row" : cs.flexDirection,
+          wrap: textBox ? "nowrap" : cs.flexWrap,
+          rowGap: textBox ? 0 : px(cs.rowGap),
+          columnGap: textBox ? 0 : px(cs.columnGap),
+          padding: [
+            px(cs.paddingTop) + px(cs.borderTopWidth),
+            px(cs.paddingRight) + px(cs.borderRightWidth),
+            px(cs.paddingBottom) + px(cs.borderBottomWidth),
+            px(cs.paddingLeft) + px(cs.borderLeftWidth),
+          ],
+          justify: textBox ? justify : cs.justifyContent,
+          align: textBox ? "center" : cs.alignItems,
+          width: layer.width ?? 0,
+          height: layer.height ?? 0,
+        },
+        items.map((it, i) => {
+          const own = flexItems[i];
+          const ics = own ? getComputedStyle(own) : undefined;
+          // frameless text is drawn as wide as its glyphs; the flex item it stands for may be wider (it grows)
+          const box =
+            it.type === "TEXT" && own
+              ? (() => {
+                  const r = own.getBoundingClientRect();
+                  const base = el.getBoundingClientRect();
+                  return { x: r.left - base.left, y: r.top - base.top, width: r.width, height: r.height };
+                })()
+              : it;
+          return {
+            x: box.x ?? 0,
+            y: box.y ?? 0,
+            width: box.width ?? 0,
+            height: box.height ?? 0,
+            text: it.type === "TEXT",
+            absolute: !!ics && /^(absolute|fixed)$/.test(ics.position),
+            grow: ics && !textBox ? px(ics.flexGrow) : 0,
+            alignSelf: textBox ? "auto" : (ics?.alignSelf ?? "auto"),
+          };
+        }),
+      );
+      if (!spec) continue;
+      if (bg) {
+        for (const key of [
+          "fills",
+          "strokes",
+          "strokeWeight",
+          "effects",
+          "cornerRadius",
+          "topLeftRadius",
+          "topRightRadius",
+          "bottomRightRadius",
+          "bottomLeftRadius",
+        ]) {
+          if (bg[key] !== undefined) layer[key] = bg[key];
+        }
+        kids.shift();
+      }
+      layer.layout = textBox ? { ...(spec.layout as object), height: "FIXED" } : spec.layout;
+      items.forEach((it, i) => (it.layoutChild = spec.items[i]));
+    }
+  };
+
+  const stripRefs = (layers: any[]) => {
+    for (const layer of layers) {
+      delete layer.ref;
+      if (layer.children) stripRefs(layer.children);
     }
   };
 
@@ -310,7 +430,12 @@ export function installHelpers() {
       el.style.visibility = "hidden";
     };
     for (const el of root.querySelectorAll<HTMLElement>("*")) {
-      if (el.style && getComputedStyle(el).opacity === "0") hide(el);
+      if (!el.style) continue;
+      const cs = getComputedStyle(el);
+      // sr-only text (a 1px clipped box) becomes a full-width single line in Figma: the "invisible wide child"
+      const srOnly =
+        cs.position === "absolute" && el.offsetWidth <= 1 && el.offsetHeight <= 1 && cs.overflow !== "visible";
+      if (cs.opacity === "0" || srOnly) hide(el);
     }
     for (const details of root.querySelectorAll("details:not([open])")) {
       for (const child of details.children) if (child.tagName !== "SUMMARY") hide(child as HTMLElement);
@@ -531,6 +656,8 @@ export function installHelpers() {
       if (!layers.length) return { kind: "empty" };
       applyTextStyles(layers, styles);
       applyOpacities(layers);
+      applyAutoLayout(layers);
+      stripRefs(layers);
       // The variant is cropped to what is actually drawn. Stories render inside a full-width, often fixed-height
       // container, so a 320x76 select used to come out as 368x360 of empty canvas. An open popup or a dialog's
       // backdrop is drawn too, so it stays inside the crop. Overlays are clipped to the viewport they cover.

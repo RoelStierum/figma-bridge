@@ -20,6 +20,7 @@ if (htmlToFigmaScript.split(REMOVE_REFS).length !== 2) {
 const htmlToFigmaWithRefs = htmlToFigmaScript.replace(REMOVE_REFS, "e=>{}");
 import { imageUrls, linkImages } from "./images.js";
 import { DEFAULT_CAP, otherValue, planMatrix, variantProps, type ArgType, type ArgValue } from "./matrix.js";
+import { flexLayout } from "./layout.js";
 import { installHelpers, type Capture } from "./page.js";
 
 export interface ExportOptions {
@@ -121,6 +122,10 @@ async function preparePage(page: Page) {
   // be rebuilt on every sync. Date is frozen; timers keep running, so animations and play functions still work.
   await page.clock.setFixedTime(FROZEN_TIME);
   if (fonts.sans || fonts.mono) await page.addInitScript(useFonts, fonts);
+  // flex containers become Figma auto layout unless STORYBOOK_AUTO_LAYOUT=0 asks for the old static boxes
+  if (process.env.STORYBOOK_AUTO_LAYOUT !== "0") {
+    await page.addInitScript({ content: `window.__flexLayout = ${flexLayout.toString()};` });
+  }
 }
 
 /**
