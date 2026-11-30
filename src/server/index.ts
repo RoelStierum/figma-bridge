@@ -27,7 +27,7 @@ const server = new McpServer(
     instructions:
       "Tools act on the file open in the figma-bridge Figma plugin. If a tool returns NOT_CONNECTED and mentions pairing, " +
       "ask the user for the code shown in the plugin window and call pair_plugin with it. " +
-      "If no plugin is connected at all, ask the user to run Plugins → Development → figma-bridge in Figma desktop.",
+      "If no plugin is connected at all, ask the user to run figma-bridge in Figma desktop: Ctrl+K / Cmd+K, type figma-bridge, Enter.",
   },
 );
 registerTools(server, bridge);

@@ -129,7 +129,7 @@ export async function runSetup(argv: string[]): Promise<number> {
       `  Plugins → Development → Import plugin from manifest… and pick manifest.json` +
         (shown ? " (the folder is open)" : copied ? " (path copied)" : "") +
         ".",
-      "Then run the plugin; when your AI asks, give it the code the plugin shows.",
+      "Then run it in a file (Ctrl+K / Cmd+K, type figma-bridge); when your AI asks, give it the code it shows.",
       "Restart your AI tool if it was open, so it picks up the new server.",
     ].join("\n"),
   );

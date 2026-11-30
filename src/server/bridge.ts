@@ -178,7 +178,7 @@ export class Bridge {
     if (this.waiting.size) {
       return "the plugin is waiting to be paired; ask the user for the code it shows and call pair_plugin";
     }
-    return "no Figma plugin connected; ask the user to run the figma-bridge plugin in Figma";
+    return "no Figma plugin connected; ask the user to run figma-bridge in Figma desktop (Ctrl+K / Cmd+K, type figma-bridge)";
   }
 
   private onConnection(socket: WebSocket) {
