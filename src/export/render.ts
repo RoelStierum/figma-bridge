@@ -120,6 +120,41 @@ async function preparePage(page: Page) {
   // A story that prints the time (an error fallback, a "last updated") would change its hash on every export and
   // be rebuilt on every sync. Date is frozen; timers keep running, so animations and play functions still work.
   await page.clock.setFixedTime(FROZEN_TIME);
+  if (fonts.sans || fonts.mono) await page.addInitScript(useFonts, fonts);
+}
+
+/**
+ * A component library often leaves the font to the app (Tailwind's font-sans is the system font), so its Storybook
+ * renders in Segoe UI or SF Pro while the apps load their own family. Measuring in a different face than Figma
+ * draws with makes text overflow its box. With STORYBOOK_FONT_SANS / STORYBOOK_FONT_MONO set, the stories render in
+ * those Google Fonts families, the way the apps do.
+ */
+const fonts = { sans: process.env.STORYBOOK_FONT_SANS?.trim(), mono: process.env.STORYBOOK_FONT_MONO?.trim() };
+
+function useFonts({ sans, mono }: { sans?: string; mono?: string }) {
+  const families = [sans, mono]
+    .filter(Boolean)
+    .map((f) => `family=${encodeURIComponent(f!)}:ital,wght@0,100..900;1,100..900`);
+  const css = [
+    sans &&
+      `:root{--font-sans:"${sans}",ui-sans-serif,system-ui,sans-serif;--default-font-family:var(--font-sans)}` +
+        `html,body{font-family:var(--font-sans)}`,
+    mono &&
+      `:root{--font-mono:"${mono}",ui-monospace,monospace;--default-mono-font-family:var(--font-mono)}` +
+        `code,kbd,samp,pre{font-family:var(--font-mono)}`,
+  ]
+    .filter(Boolean)
+    .join("");
+  const add = () => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `https://fonts.googleapis.com/css2?${families.join("&")}&display=block`;
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(link, style);
+  };
+  if (document.head) add();
+  else document.addEventListener("DOMContentLoaded", add, { once: true });
 }
 
 const FROZEN_TIME = new Date("2026-01-01T09:00:00Z");
