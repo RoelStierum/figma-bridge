@@ -226,7 +226,21 @@ function fitText(node: TextNode, box: { x: number; y: number; width: number; hei
  * parent; only the top level is shifted by `offset` so the tree starts at 0,0.
  */
 async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset: Vector, build: Build) {
-  if (layer.type === "INSTANCE" && (await buildInstance(layer, parent, offset, build))) return;
+  if (layer.type === "INSTANCE") {
+    if (await buildInstance(layer, parent, offset, build)) return;
+    // drawn as exported: its one root frame in its place, so its auto layout sits directly in the parent's
+    const [root] = layer.children ?? [];
+    if (layer.children?.length === 1 && root.type === "FRAME") {
+      layer = {
+        ...root,
+        name: layer.name,
+        x: (num(layer.x) ?? 0) + (num(root.x) ?? 0),
+        y: (num(layer.y) ?? 0) + (num(root.y) ?? 0),
+        layoutChild: layer.layoutChild,
+        ...(num(layer.opacity) !== undefined && { opacity: layer.opacity }),
+      };
+    }
+  }
   let node: SceneNode;
   // an <img src="….svg"> keeps its vectors; scaled to the box below rather than stretched by resize
   const svg = layer.type === "RECTANGLE" ? svgImage(layer, build.images) : undefined;
@@ -412,6 +426,8 @@ function autoLayout(
       build.skipped++;
     }
   };
+  // where the browser drew each child, before auto layout moves the flow ones
+  const drawn = node.children.map((child) => ({ x: child.x, y: child.y }));
   attempt(() => {
     node.layoutMode = spec.direction;
     if (spec.wrap && spec.direction === "HORIZONTAL") {
@@ -433,7 +449,7 @@ function autoLayout(
     if (!item || !("layoutGrow" in child)) return;
     attempt(() => {
       if (item.absolute) {
-        const { x, y } = child;
+        const { x, y } = drawn[i];
         child.layoutPositioning = "ABSOLUTE";
         child.x = x;
         child.y = y;
