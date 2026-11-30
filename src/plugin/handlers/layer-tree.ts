@@ -437,6 +437,10 @@ function autoLayout(
         child.layoutPositioning = "ABSOLUTE";
         child.x = x;
         child.y = y;
+        // an overlay or border line about as wide as its frame keeps spanning it when the frame resizes
+        if ("constraints" in child && child.width >= box.width * 0.6) {
+          child.constraints = { horizontal: "STRETCH", vertical: child.constraints.vertical };
+        }
         return;
       }
       if (item.grow) child.layoutGrow = 1;

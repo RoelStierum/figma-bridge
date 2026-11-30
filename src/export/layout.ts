@@ -83,7 +83,8 @@ export function flexLayout(
   const wraps = c.wrap !== "nowrap" && lines > 1;
 
   let primary: AutoLayoutSpec["primary"];
-  const j = c.justify;
+  // Chrome reports flex-start/flex-end as flow-start/flow-end in some cascades
+  const j = c.justify.replace(/^flow-/, "flex-");
   if (/^(normal|flex-start|start|left|stretch)$/.test(j)) primary = "MIN";
   else if (j === "center") primary = "CENTER";
   else if (/^(flex-end|end|right)$/.test(j)) primary = "MAX";
@@ -110,7 +111,7 @@ export function flexLayout(
   } else if (primary !== "MIN") return null;
 
   let counter: AutoLayoutSpec["counter"];
-  const a = c.align;
+  const a = c.align.replace(/^flow-/, "flex-");
   if (/^(normal|stretch|flex-start|start|self-start)$/.test(a)) counter = "MIN";
   else if (a === "center") counter = "CENTER";
   else if (/^(flex-end|end|self-end)$/.test(a)) counter = "MAX";

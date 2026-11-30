@@ -316,12 +316,24 @@ export function installHelpers() {
       const items = bg ? kids.slice(1) : kids;
       // the flex item each layer draws: its own element, the element of text that got no frame of its own (a span
       // without a background), or none for text directly in the container. Two layers of one item: not a flex row.
-      const flexItems = items.map((it) => {
+      // a form-field stand-in is pinned over its field and already removed again: it overlays, it is no item
+      const standIn = items.map((it) => it.ref instanceof Node && !it.ref.isConnected);
+      const flexItems = items.map((it, i) => {
+        if (standIn[i]) return null;
         if (!(it.ref instanceof Node)) return undefined;
         const own = it.ref instanceof Element ? it.ref : it.ref.parentElement;
         return own === el ? null : own?.parentElement === el ? own : undefined;
       });
-      const owners = flexItems.filter(Boolean);
+      // a rectangle next to the frame of the same element is that element's border line (a header's border-b):
+      // decoration that stays where it is drawn, not a flex item of its own
+      const deco = items.map(
+        (it, i) =>
+          standIn[i] ||
+          (it.type === "RECTANGLE" &&
+            !!flexItems[i] &&
+            items.some((other, k) => k !== i && other.type !== "RECTANGLE" && flexItems[k] === flexItems[i])),
+      );
+      const owners = flexItems.filter((own, i) => own && !deco[i]);
       if (!items.length || flexItems.includes(undefined) || new Set(owners).size !== owners.length) continue;
       // frameless text in a wider item that does not grow would sit at the item's start, not where the browser drew it
       const misplaced = items.some((it, i) => {
@@ -337,23 +349,26 @@ export function installHelpers() {
       const line = px(cs.lineHeight) || px(cs.fontSize) * 1.4;
       const textBox =
         !/flex|grid/.test(cs.display) && items.length === 1 && items[0].type === "TEXT" && items[0].height < line * 1.6;
-      if (!/flex/.test(cs.display) && !textBox) continue;
+      // a block box stacks its children top to bottom: a column, when the browser's positions say Figma can
+      // reproduce it (even gaps from margins, children as wide as the box)
+      const column = /^(block|flow-root)$/.test(cs.display) && !textBox && deco.some((d) => !d);
+      if (!/flex/.test(cs.display) && !textBox && !column) continue;
       const justify = /center/.test(cs.textAlign) ? "center" : /right|end/.test(cs.textAlign) ? "flex-end" : "normal";
       const spec = flexLayout(
         {
-          display: textBox ? "flex" : cs.display,
-          direction: textBox ? "row" : cs.flexDirection,
-          wrap: textBox ? "nowrap" : cs.flexWrap,
-          rowGap: textBox ? 0 : px(cs.rowGap),
-          columnGap: textBox ? 0 : px(cs.columnGap),
+          display: textBox || column ? "flex" : cs.display,
+          direction: textBox ? "row" : column ? "column" : cs.flexDirection,
+          wrap: textBox || column ? "nowrap" : cs.flexWrap,
+          rowGap: textBox || column ? 0 : px(cs.rowGap),
+          columnGap: textBox || column ? 0 : px(cs.columnGap),
           padding: [
             px(cs.paddingTop) + px(cs.borderTopWidth),
             px(cs.paddingRight) + px(cs.borderRightWidth),
             px(cs.paddingBottom) + px(cs.borderBottomWidth),
             px(cs.paddingLeft) + px(cs.borderLeftWidth),
           ],
-          justify: textBox ? justify : cs.justifyContent,
-          align: textBox ? "center" : cs.alignItems,
+          justify: textBox ? justify : column ? "normal" : cs.justifyContent,
+          align: textBox ? "center" : column ? "stretch" : cs.alignItems,
           width: layer.width ?? 0,
           height: layer.height ?? 0,
         },
@@ -375,9 +390,9 @@ export function installHelpers() {
             width: box.width ?? 0,
             height: box.height ?? 0,
             text: it.type === "TEXT",
-            absolute: !!ics && /^(absolute|fixed)$/.test(ics.position),
-            grow: ics && !textBox ? px(ics.flexGrow) : 0,
-            alignSelf: textBox ? "auto" : (ics?.alignSelf ?? "auto"),
+            absolute: deco[i] || (!!ics && /^(absolute|fixed)$/.test(ics.position)),
+            grow: ics && !textBox && !column ? px(ics.flexGrow) : 0,
+            alignSelf: textBox || column ? "auto" : (ics?.alignSelf ?? "auto"),
           };
         }),
       );
