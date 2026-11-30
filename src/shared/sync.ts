@@ -13,6 +13,8 @@ export const SyncVariant = z.object({
   svg: z.string().optional(),
   /** Per solid paint, depth-first, fills before strokes: its hex per theme, or null. */
   colorTuples: z.array(z.array(z.string()).nullable()).optional(),
+  /** Per corner radius field, in the export's order: its px per theme, or null. */
+  radiusTuples: z.array(z.array(z.number()).nullable()).optional(),
   width: z.number().positive(),
   height: z.number().positive(),
   hash: z.string(),
@@ -28,11 +30,14 @@ export const SyncComponent = z.object({
 export type SyncComponent = z.infer<typeof SyncComponent>;
 
 export const SyncToken = z.object({ name: z.string(), values: z.array(z.string()) });
+export const SyncRadius = z.object({ name: z.string(), values: z.array(z.number()) });
 
 export const SyncPayload = z.object({
   themes: z.array(z.string()),
-  /** Color tokens only: hex per theme, in `themes` order. */
+  /** Color tokens: hex per theme, in `themes` order. */
   tokens: z.array(SyncToken),
+  /** Radius tokens: px per theme, in `themes` order. */
+  radii: z.array(SyncRadius).default([]),
   components: z.array(SyncComponent),
 });
 export type SyncPayload = z.infer<typeof SyncPayload>;
@@ -60,7 +65,8 @@ export function normalizeHex(hex: string): string | undefined {
   return `#${h}`;
 }
 
-const tupleKey = (values: readonly string[]) => values.map((v) => normalizeHex(v) ?? v).join("|");
+const tupleKey = (values: readonly (string | number)[]) =>
+  values.map((v) => (typeof v === "number" ? String(Math.round(v * 100) / 100) : (normalizeHex(v) ?? v))).join("|");
 
 /** Variant identity: the props in a fixed order, so reordering argTypes does not create new variants. */
 export function variantKey(props: Record<string, string>): string {
@@ -81,6 +87,16 @@ export function fromExport(json: unknown): SyncPayload {
     .filter((t) => themes.length > 0 && t.values.every(Boolean))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  // only radius tokens: binding any px token by value would tie spacing or sizes to radii by coincidence
+  const radii = Object.entries(values)
+    .filter(([name]) => /radius|rounded/i.test(name))
+    .map(([name, perTheme]) => ({
+      name: name.replace(/^--/, ""),
+      values: themes.map((t) => (/^-?[\d.]+px$/.test(perTheme[t] ?? "") ? Number.parseFloat(perTheme[t]) : NaN)),
+    }))
+    .filter((t) => themes.length > 0 && t.values.every((v) => Number.isFinite(v)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   const components = file.components
     .filter((c) => c.variants.length)
     .map((c) => ({
@@ -96,6 +112,7 @@ export function fromExport(json: unknown): SyncPayload {
           layers: v.kind === "layers" ? v.layers : undefined,
           svg: v.kind === "svg" ? v.svg : undefined,
           colorTuples: v.colorTuples,
+          radiusTuples: v.radiusTuples,
           width: Math.max(v.width, 1),
           height: Math.max(v.height, 1),
           hash: v.hash,
@@ -103,7 +120,7 @@ export function fromExport(json: unknown): SyncPayload {
       }),
     }));
 
-  return SyncPayload.parse({ themes, tokens, components });
+  return SyncPayload.parse({ themes, tokens, radii, components });
 }
 
 /** A variant component already in the file, read from its plugin data. */
@@ -147,8 +164,13 @@ export function planSync(payload: SyncPayload, existing: readonly ExistingVarian
   return plan;
 }
 
-/** Token name whose per-theme colors equal the tuple, or undefined. Tokens are sorted, so ties pick the first name. */
-export function tokenIndex(tokens: SyncPayload["tokens"]): (tuple: readonly string[] | null) => string | undefined {
+/**
+ * Token name whose per-theme values (colors, or px radii) equal the tuple, or undefined.
+ * Tokens are sorted, so ties pick the first name.
+ */
+export function tokenIndex<T extends string | number>(
+  tokens: readonly { name: string; values: readonly T[] }[],
+): (tuple: readonly T[] | null | undefined) => string | undefined {
   const index = new Map<string, string>();
   for (const token of tokens) {
     const key = tupleKey(token.values);

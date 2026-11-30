@@ -63,7 +63,7 @@ function existingVariants(page: PageNode): ExistingVariant[] {
  */
 async function upsertTokens(payload: SyncPayload, fallbacks: string[]): Promise<Map<string, Variable>> {
   const byName = new Map<string, Variable>();
-  if (!payload.themes.length || !payload.tokens.length) return byName;
+  if (!payload.themes.length || (!payload.tokens.length && !payload.radii.length)) return byName;
   const local = await figma.variables.getLocalVariableCollectionsAsync();
 
   const collectionFor = (name: string, modes: string[]) => {
@@ -92,18 +92,20 @@ async function upsertTokens(payload: SyncPayload, fallbacks: string[]): Promise<
     const existing = new Map(
       variables.filter((v): v is Variable => v !== null).map((v) => [v.getPluginData(KEY.token), v]),
     );
-    for (const token of payload.tokens) {
-      let variable = existing.get(token.name);
+    const upsert = (name: string, type: "COLOR" | "FLOAT", valueAt: (theme: number) => VariableValue) => {
+      let variable = existing.get(name);
       if (!variable) {
-        variable = figma.variables.createVariable(token.name.replace(/-/g, "/"), collection, "COLOR");
-        variable.setPluginData(KEY.token, token.name);
+        variable = figma.variables.createVariable(name.replace(/-/g, "/"), collection, type);
+        variable.setPluginData(KEY.token, name);
       }
       for (const i of themes) {
         const mode = collection.modes.find((m) => m.name === payload.themes[i]);
-        if (mode) variable.setValueForMode(mode.modeId, parseHex(token.values[i]));
+        if (mode) variable.setValueForMode(mode.modeId, valueAt(i));
       }
-      if (t === 0) byName.set(token.name, variable);
-    }
+      if (t === 0) byName.set(name, variable);
+    };
+    for (const token of payload.tokens) upsert(token.name, "COLOR", (i) => parseHex(token.values[i]));
+    for (const radius of payload.radii) upsert(radius.name, "FLOAT", (i) => radius.values[i]);
   }
   return byName;
 }
@@ -133,10 +135,38 @@ function bindColors(
   return unbound;
 }
 
+const CORNERS = ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"] as const;
+
+/** Binds each radius whose per-theme px equal a radius token's; returns how many stayed unbound. */
+function bindRadii(
+  variant: SyncVariant,
+  build: Build,
+  match: (t: number[] | null | undefined) => string | undefined,
+  variables: Map<string, Variable>,
+) {
+  if (!variant.radiusTuples || !variables.size) return 0;
+  let unbound = 0;
+  build.radii.forEach((slot, i) => {
+    const tuple = variant.radiusTuples?.[i];
+    // square in every theme: html-to-figma writes explicit zeros, and there is nothing to bind
+    if (tuple?.every((v) => v === 0)) return;
+    const variable = variables.get(match(tuple) ?? "");
+    if (!variable || !("topLeftRadius" in slot.node)) {
+      unbound++;
+      return;
+    }
+    const node = slot.node as SceneNode & RectangleCornerMixin;
+    for (const field of slot.field === "cornerRadius" ? CORNERS : [slot.field]) node.setBoundVariable(field, variable);
+  });
+  return unbound;
+}
+
 interface Run {
-  match: (t: string[] | null) => string | undefined;
+  match: (t: string[] | null | undefined) => string | undefined;
+  matchRadius: (t: number[] | null | undefined) => string | undefined;
   variables: Map<string, Variable>;
   unbound: number;
+  unboundRadii: number;
   fallbacks: Set<string>;
 }
 
@@ -158,6 +188,7 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   }
   for (const f of build.fallbacks) run.fallbacks.add(`font ${f}`);
   run.unbound += bindColors(variant, build, run.match, run.variables);
+  run.unboundRadii += bindRadii(variant, build, run.matchRadius, run.variables);
   component.setPluginData(KEY.storyId, variant.storyId);
   component.setPluginData(KEY.variant, variant.variantKey);
   component.setPluginData(KEY.hash, variant.hash);
@@ -233,6 +264,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
     unchanged: plan.unchanged.length,
     orphaned: plan.orphaned.map(({ nodeId, storyId, variantKey, name }) => ({ nodeId, storyId, variantKey, name })),
     unboundColors: 0,
+    unboundRadii: 0,
     fallbacks: [] as string[],
     pageId: page?.id,
     dryRun: input.dryRun,
@@ -242,8 +274,10 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
   const tokenFallbacks: string[] = [];
   const run: Run = {
     match: tokenIndex(payload.tokens),
+    matchRadius: tokenIndex(payload.radii),
     variables: await upsertTokens(payload, tokenFallbacks),
     unbound: 0,
+    unboundRadii: 0,
     fallbacks: new Set(tokenFallbacks),
   };
 
@@ -296,6 +330,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
   }
 
   summary.unboundColors = run.unbound;
+  summary.unboundRadii = run.unboundRadii;
   summary.fallbacks = [...run.fallbacks];
   return summary;
 }

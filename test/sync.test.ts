@@ -93,6 +93,29 @@ describe("fromExport", () => {
     ]);
   });
 
+  it("keeps px radius tokens as numbers, and only radius tokens", () => {
+    expect(payload.radii).toEqual([{ name: "radius-control", values: [4, 4] }]);
+    const withSpacing = fromExport({
+      ...exportFile,
+      tokens: {
+        ...exportFile.tokens,
+        values: { "--spacing-2": { light: "8px", dark: "8px" }, "--radius-chip": { light: "2px", dark: "4px" } },
+      },
+    });
+    expect(withSpacing.radii).toEqual([{ name: "radius-chip", values: [2, 4] }]);
+  });
+
+  it("matches radius tuples like color tuples", () => {
+    const match = tokenIndex<number>([
+      { name: "radius-chip", values: [2, 4] },
+      { name: "radius-control", values: [4, 6] },
+    ]);
+    expect(match([4, 6])).toBe("radius-control");
+    expect(match([2.004, 4])).toBe("radius-chip");
+    expect(match([4, 4])).toBeUndefined();
+    expect(match(null)).toBeUndefined();
+  });
+
   it("maps variants with a stable key and picks layers or svg by kind", () => {
     const [button, spinner] = payload.components;
     expect(button.variants[0]).toMatchObject({ variantKey: "loading=false, size=small", svg: undefined });
