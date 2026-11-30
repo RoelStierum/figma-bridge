@@ -130,6 +130,27 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     expect(played.width).toBeGreaterThanOrEqual(500);
     expect(played.colorTuples?.every((t) => t !== null)).toBe(true);
 
+    // native form controls draw nothing html-to-figma can read; the export captures stand-ins for them
+    type Box = TextLayer & { width?: number; fills?: { color?: { r: number } }[]; strokes?: unknown[] };
+    const flat = (layers: unknown[] | undefined, out: Box[] = []): Box[] => {
+      for (const layer of (layers ?? []) as Box[]) {
+        out.push(layer);
+        flat(layer.children, out);
+      }
+      return out;
+    };
+    const controls = flat(byTitle["Forms/Controls"].variants[0].layers);
+    const boxes = controls.filter((l) => l.type === "RECTANGLE" && l.width === 16 && l.strokes?.length);
+    expect(boxes).toHaveLength(3); // checked and unchecked checkbox, radio; the sr-only checkbox is skipped
+    expect(boxes[0].topLeftRadius).toBe(2);
+    expect(controls.some((l) => l.type === "SVG")).toBe(true); // the check mark
+    expect(controls.filter((l) => l.type === "RECTANGLE" && l.topLeftRadius === 8)).toHaveLength(2); // radio, thumb
+    const fieldTexts = texts(byTitle["Forms/Controls"].variants[0].layers);
+    const placeholder = fieldTexts.find((t) => t.characters === "Username")!;
+    const value = fieldTexts.find((t) => t.characters === "operator")!;
+    expect(placeholder).toMatchObject({ fontFamily: expect.any(String) });
+    expect(JSON.stringify(placeholder.fills)).not.toEqual(JSON.stringify(value.fills));
+
     const reasons = Object.fromEntries(result.report.skipped.map((s) => [s.id, s.reason]));
     expect(reasons["example-badge--behaviour"]).toBe("tagged !dev");
     expect(reasons["example-badge--plain"]).toBe("covered by the args matrix");

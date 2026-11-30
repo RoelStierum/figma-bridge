@@ -133,6 +133,22 @@
           render: () =>
             `<button class="btn"><span class="spinner"></span><span style="opacity: 0">Save</span></button>`,
         },
+        "forms-controls--default": {
+          title: "Forms/Controls",
+          name: "Default",
+          argTypes: {},
+          initialArgs: {},
+          render: () =>
+            `<div style="display:flex;flex-direction:column;gap:8px;width:240px">
+              <label><input type="checkbox" checked style="accent-color:#dc2626;width:16px;height:16px"> Remember me</label>
+              <label><input type="checkbox" style="width:16px;height:16px"> Unchecked</label>
+              <label><input type="radio" name="r" checked style="width:16px;height:16px"> Radio</label>
+              <label><input type="checkbox" class="sr" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"> Hidden</label>
+              <input placeholder="Username" style="height:32px;padding:0 8px;border:1px solid #71717a;font:14px Arial">
+              <input value="operator" style="height:32px;padding:0 8px;border:1px solid #71717a;font:14px Arial">
+              <input type="range" min="0" max="10" value="5" style="width:200px;height:16px">
+            </div>`,
+        },
         "overlays-dialog--played": {
           title: "Overlays/Dialog",
           name: "Played",
