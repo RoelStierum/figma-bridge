@@ -32,6 +32,12 @@ const LABEL_GAP = 12;
 const SECTION_PADDING = 64;
 const SECTION_MAX_WIDTH = 2400;
 
+/**
+ * The plugin runs on Figma's main thread: a sync of hundreds of components froze the whole app for minutes.
+ * Yielding between components lets Figma draw and take input in between.
+ */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 function isModeLimit(err: unknown) {
   return err instanceof Error && /limit|upgrade|plan/i.test(err.message);
 }
@@ -256,6 +262,7 @@ async function relayout(page: PageNode, order: Map<string, number>) {
 
     const blocks: { owner: SceneNode; label: TextNode; width: number; height: number }[] = [];
     for (const owner of owners) {
+      await breathe();
       if (owner.type === "COMPONENT_SET") arrangeVariants(owner);
       const label = await labelFor(section, owner);
       blocks.push({
@@ -356,6 +363,7 @@ export async function syncStorybook(input: SyncInput, ctx: OpContext) {
       }
     }
     ctx.progress(i + 1, payload.components.length, component.title);
+    await breathe();
   }
 
   await relayout(page, new Map(payload.components.map((c, i) => [c.title, i])));
