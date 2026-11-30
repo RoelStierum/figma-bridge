@@ -234,19 +234,28 @@ export class Bridge {
 
   private awaitPairing(client: Client) {
     if (this.waiting.size >= MAX_WAITING) {
-      const [oldest] = this.waiting.values();
-      oldest.socket.close(CLOSE_PAIRING_EXPIRED, "too many plugins waiting to pair");
+      const [oldest] = this.waiting.keys();
+      this.expire(oldest, "too many plugins waiting to pair");
     }
     let code: string;
     do code = String(randomInt(0, 100_000_000)).padStart(8, "0");
     while (this.waiting.has(code));
     const timer = setTimeout(
-      () => client.socket.close(CLOSE_PAIRING_EXPIRED, "pairing code expired"),
+      () => this.expire(code, "pairing code expired"),
       this.opts.pairingTimeoutMs ?? 10 * 60_000,
     );
     this.waiting.set(code, { ...client, timer });
     send(client.socket, { type: "pair", code: `${code.slice(0, 4)}-${code.slice(4)}` });
     this.log.info(`plugin in "${client.fileName}" is waiting to be paired`);
+  }
+
+  /** Forgets the code before closing, so status() is correct as soon as the plugin sees the close. */
+  private expire(code: string, reason: string) {
+    const entry = this.waiting.get(code);
+    if (!entry) return;
+    this.waiting.delete(code);
+    clearTimeout(entry.timer);
+    entry.socket.close(CLOSE_PAIRING_EXPIRED, reason);
   }
 
   private attach(client: Client) {
