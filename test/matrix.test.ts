@@ -185,3 +185,13 @@ describe("radii", () => {
     expect(tuples([gibas, halter])).toEqual([[2, 4]]);
   });
 });
+
+describe("slot paths", () => {
+  it("do not pair a paint with a different kind of layer that a theme put at the same place", () => {
+    const solid = (hex: number) => ({ type: "SOLID", color: { r: hex, g: hex, b: hex } });
+    const light = [{ type: "FRAME", children: [{ type: "RECTANGLE", fills: [solid(0)] }] }];
+    const restructured = [{ type: "FRAME", children: [{ type: "TEXT", fills: [solid(1)] }] }];
+    expect(tuples([solidPaints(light), solidPaints(restructured)])).toEqual([null]);
+    expect(tuples([solidPaints(light), solidPaints(light)])).toEqual([["#000000", "#000000"]]);
+  });
+});

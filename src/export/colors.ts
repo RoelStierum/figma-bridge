@@ -22,11 +22,15 @@ export interface Slot<T> {
 
 function collect<T>(layers: readonly unknown[], visit: (node: LayerLike, path: string, out: Slot<T>[]) => void) {
   const out: Slot<T>[] = [];
+  // the layer type is part of the path: a theme that restructures a subtree then gives null, not another element's value
+  const step = (node: LayerLike, i: number) => `${i}${typeof node.type === "string" ? node.type[0] : ""}`;
   const walk = (node: LayerLike, path: string) => {
     visit(node, path, out);
-    if (Array.isArray(node.children)) node.children.forEach((child, i) => walk(child as LayerLike, `${path}/${i}`));
+    if (Array.isArray(node.children)) {
+      node.children.forEach((child, i) => walk(child as LayerLike, `${path}/${step(child as LayerLike, i)}`));
+    }
   };
-  layers.forEach((layer, i) => walk(layer as LayerLike, String(i)));
+  layers.forEach((layer, i) => walk(layer as LayerLike, step(layer as LayerLike, i)));
   return out;
 }
 

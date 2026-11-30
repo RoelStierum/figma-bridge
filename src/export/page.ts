@@ -318,10 +318,16 @@ export function installHelpers() {
   // Mutation callbacks run before the play function's next step, so the open dialog can be captured in between.
   // A dialog fills in over several commits (backdrop first, then the panel), so the fullest snapshot wins.
   const size = (layers: any[]): number => layers.reduce((n, l) => n + 1 + size(l.children ?? []), 0);
-  let duringPlay: { capture: Capture; size: number } | undefined;
+  // Only the first opening counts: plays often reopen the same dialog, and every theme must capture the same moment
+  // for colorTuples to line up.
+  let duringPlay: { capture: Capture; size: number; closed?: boolean } | undefined;
   const observer = new MutationObserver(() => {
     ensureFreeze();
-    if (capturing || !document.body || !openDialog()) return;
+    if (capturing || !document.body || duringPlay?.closed) return;
+    if (!openDialog()) {
+      if (duringPlay) duringPlay.closed = true;
+      return;
+    }
     const shot = snapshot();
     // the snapshot's own style changes would otherwise trigger the next callback, and the next snapshot
     observer.takeRecords();
