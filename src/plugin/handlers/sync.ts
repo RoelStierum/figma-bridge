@@ -156,7 +156,7 @@ async function fill(component: ComponentNode, owner: SyncComponent, variant: Syn
   } else if (variant.layers?.length) {
     await buildInto(component, variant.layers as Layer[], build);
   }
-  for (const f of build.fallbacks) run.fallbacks.add(`font ${f} -> Inter`);
+  for (const f of build.fallbacks) run.fallbacks.add(`font ${f}`);
   run.unbound += bindColors(variant, build, run.match, run.variables);
   component.setPluginData(KEY.storyId, variant.storyId);
   component.setPluginData(KEY.variant, variant.variantKey);
