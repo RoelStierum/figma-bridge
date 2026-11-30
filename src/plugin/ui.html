@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <style>
+      /* Industrial look: square controls, hairline borders, micro-labels, monospace values. */
+      :root {
+        --surface: #f4f4f5;
+        --surface-raised: #ffffff;
+        --field: #e4e4e7;
+        --border: #71717a;
+        --border-subtle: #a1a1aa;
+        --text: #18181b;
+        --muted: #71717a;
+        --accent: #1e3a8a;
+        --accent-hover: #1e40af;
+        --on-accent: #ffffff;
+        --success: #16a34a;
+        --error: #dc2626;
+        --warning: #f59e0b;
+        --focus: #3b82f6;
+        --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+      }
+      :root.figma-dark {
+        --surface: #18181b;
+        --surface-raised: #27272a;
+        --field: #3f3f46;
+        --border: #52525b;
+        --border-subtle: #3f3f46;
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --accent: #3b82f6;
+        --accent-hover: #60a5fa;
+        --on-accent: #09090b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          12px/1.4 Inter,
+          system-ui,
+          sans-serif;
+        color: var(--text);
+        background: var(--surface);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--surface-raised);
+      }
+      main {
+        padding: 12px;
+      }
+      .label {
+        font-size: 10px;
+        font-weight: 500;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      .dot[data-state="connected"] {
+        background: var(--success);
+      }
+      .dot[data-state="connecting"] {
+        background: var(--warning);
+      }
+      .dot[data-state="unauthorized"],
+      .dot[data-state="replaced"] {
+        background: var(--error);
+      }
+      dl {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px 12px;
+        margin: 0 0 12px;
+      }
+      dd {
+        margin: 2px 0 0;
+        font: 12px var(--mono);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .detail {
+        min-height: 17px;
+        margin-bottom: 12px;
+        color: var(--muted);
+      }
+      .field {
+        display: flex;
+        margin-top: 4px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        height: 28px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-right: 0;
+        border-radius: 0;
+        background: var(--field);
+        color: inherit;
+        font: 12px var(--mono);
+      }
+      button {
+        height: 28px;
+        padding: 0 14px;
+        border: 1px solid var(--accent);
+        border-radius: 0;
+        background: var(--accent);
+        color: var(--on-accent);
+        font:
+          600 12px Inter,
+          system-ui,
+          sans-serif;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--accent-hover);
+      }
+      input:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="label">Figma bridge</span>
+      <span class="status"><span class="dot" id="dot"></span><span id="status">Disconnected</span></span>
+    </header>
+    <main>
+      <dl>
+        <div>
+          <dt class="label">File</dt>
+          <dd id="file">–</dd>
+        </div>
+        <div>
+          <dt class="label">Server</dt>
+          <dd>localhost:3055</dd>
+        </div>
+      </dl>
+      <div class="detail" id="detail"></div>
+      <label class="label" for="token">Pairing token</label>
+      <div class="field">
+        <input id="token" type="password" placeholder="npm run token" autocomplete="off" />
+        <button id="save">Connect</button>
+      </div>
+    </main>
+  </body>
+</html>

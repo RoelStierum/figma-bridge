@@ -1,0 +1,53 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { z } from "zod";
+import { ops, type OpName, type OpResults } from "../shared/ops.js";
+import { BridgeError } from "../shared/protocol.js";
+import type { Bridge } from "./bridge.js";
+
+const json = (value: unknown): CallToolResult => ({
+  content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+});
+
+/** Ops whose result is not plain JSON. Everything else is returned as JSON text. */
+const formatters: { [N in OpName]?: (result: OpResults[N]) => CallToolResult } = {
+  export_node_image: (out) =>
+    out.format === "png"
+      ? { content: [{ type: "image", data: out.data, mimeType: "image/png" }] }
+      : { content: [{ type: "text", text: out.data }] },
+};
+
+/** Every op in `shared/ops.ts` becomes an MCP tool that forwards to the plugin. */
+export function registerTools(server: McpServer, bridge: Bridge) {
+  server.registerTool(
+    "bridge_status",
+    { description: "Show whether the Figma plugin is connected and which file it has open.", inputSchema: {} },
+    async () => json(bridge.status()),
+  );
+
+  for (const name of Object.keys(ops) as OpName[]) {
+    const { description } = ops[name];
+    // widened: a union of every op's schema defeats the SDK's callback inference
+    const inputSchema = ops[name].input as z.ZodObject;
+    server.registerTool(name, { description, inputSchema }, async (args, extra) => {
+      const token = extra._meta?.progressToken;
+      try {
+        const result = await bridge.request(name, args, {
+          onProgress:
+            token === undefined
+              ? undefined
+              : ({ done, total, label }) =>
+                  void extra.sendNotification({
+                    method: "notifications/progress",
+                    params: { progressToken: token, progress: done, total, message: label },
+                  }),
+        });
+        const format = formatters[name] as ((r: unknown) => CallToolResult) | undefined;
+        return format ? format(result) : json(result);
+      } catch (err) {
+        const { code, message } = BridgeError.shape(err);
+        return { isError: true, content: [{ type: "text", text: `${code}: ${message}` }] };
+      }
+    });
+  }
+}

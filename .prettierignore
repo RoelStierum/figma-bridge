@@ -1,0 +1,5 @@
+dist/
+exports/
+plugin/code.js
+plugin/ui.html
+package-lock.json

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+exports/
+plugin/code.js
+plugin/ui.html
+*.log
