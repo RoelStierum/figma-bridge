@@ -12,7 +12,15 @@ import {
   type SyncVariant,
 } from "../../shared/sync.js";
 import type { OpContext } from "../messages.js";
-import { buildInto, imageStore, newBuild, type Build, type ImageStore } from "./layer-tree.js";
+import {
+  buildAsRoot,
+  buildInto,
+  imageStore,
+  isLayoutRoot,
+  newBuild,
+  type Build,
+  type ImageStore,
+} from "./layer-tree.js";
 import { loadFont } from "./nodes.js";
 import { bindPaintColor } from "./variables.js";
 
@@ -185,18 +193,27 @@ interface Run {
 /** Clears the component and builds the variant's layers or SVG into it, keeping the node (and its id). */
 async function fill(component: ComponentNode, owner: SyncComponent, variant: SyncVariant, run: Run) {
   for (const child of [...component.children]) child.remove();
+  // a previous sync may have made it auto layout; a re-sync starts from a plain frame
+  component.layoutMode = "NONE";
   component.resizeWithoutConstraints(variant.width, variant.height);
   component.fills = [];
+  component.strokes = [];
+  component.effects = [];
+  component.cornerRadius = 0;
+  component.opacity = 1;
   component.clipsContent = false;
   component.name = owner.variants.length > 1 ? variantName(variant.props) : owner.name;
   const build = newBuild(run.images);
+  const layers = (variant.layers ?? []) as Layer[];
   if (variant.svg) {
     const svg = figma.createNodeFromSvg(variant.svg);
     component.appendChild(svg);
     svg.x = 0;
     svg.y = 0;
-  } else if (variant.layers?.length) {
-    await buildInto(component, variant.layers as Layer[], build);
+  } else if (isLayoutRoot(layers, variant)) {
+    await buildAsRoot(component, layers[0], build);
+  } else if (layers.length) {
+    await buildInto(component, layers, build);
   }
   for (const f of build.fallbacks) run.fallbacks.add(`font ${f}`);
   run.unbound += bindColors(variant, build, run.match, run.variables);

@@ -1,4 +1,5 @@
 import { RADIUS_FIELDS, type ImageAsset, type RadiusField } from "../../export/format.js";
+import type { AutoLayoutItem, AutoLayoutSpec } from "../../export/layout.js";
 import { fontStyle, kindFallback } from "../../shared/fonts.js";
 import type { Layer, OpInput } from "../../shared/ops.js";
 import { BridgeError } from "../../shared/protocol.js";
@@ -164,7 +165,9 @@ function copyCommon(node: SceneNode, layer: Layer, build: Build): Painted {
       if (v !== undefined) target[corner] = v;
     }
   }
-  if (node.type === "FRAME" && typeof layer.clipsContent === "boolean") node.clipsContent = layer.clipsContent;
+  if ((node.type === "FRAME" || node.type === "COMPONENT") && typeof layer.clipsContent === "boolean") {
+    node.clipsContent = layer.clipsContent;
+  }
   return painted;
 }
 
@@ -259,7 +262,92 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, offset
 
   if (layer.children?.length && "appendChild" in node) {
     for (const child of layer.children) await buildLayer(child, node, { x: 0, y: 0 }, build);
+    if (node.type === "FRAME" && layer.layout) autoLayout(node, layer, box, build);
   }
+}
+
+/**
+ * Turns the frame into auto layout as the export described it (a CSS flex container whose geometry Figma reproduces).
+ * The children are already placed, so this only takes over their positions; absolute ones keep theirs.
+ */
+function autoLayout(
+  node: FrameNode | ComponentNode,
+  layer: Layer,
+  box: { width: number; height: number },
+  build: Build,
+) {
+  const spec = layer.layout as AutoLayoutSpec;
+  const attempt = (assign: () => void) => {
+    try {
+      assign();
+    } catch {
+      build.skipped++;
+    }
+  };
+  attempt(() => {
+    node.layoutMode = spec.direction;
+    if (spec.wrap && spec.direction === "HORIZONTAL") {
+      node.layoutWrap = "WRAP";
+      node.counterAxisSpacing = spec.counterAxisSpacing;
+    }
+    node.itemSpacing = spec.itemSpacing;
+    node.paddingTop = spec.padding.top;
+    node.paddingRight = spec.padding.right;
+    node.paddingBottom = spec.padding.bottom;
+    node.paddingLeft = spec.padding.left;
+    node.primaryAxisAlignItems = spec.primary;
+    node.counterAxisAlignItems = spec.counter;
+  });
+  if (node.layoutMode === "NONE") return;
+  const children = layer.children ?? [];
+  node.children.forEach((child, i) => {
+    const item = children[i]?.layoutChild as AutoLayoutItem | undefined;
+    if (!item || !("layoutGrow" in child)) return;
+    attempt(() => {
+      if (item.absolute) {
+        const { x, y } = child;
+        child.layoutPositioning = "ABSOLUTE";
+        child.x = x;
+        child.y = y;
+        return;
+      }
+      if (item.grow) child.layoutGrow = 1;
+      if (item.stretch) child.layoutAlign = "STRETCH";
+    });
+  });
+  // resize fixes both axes, so it goes first and HUG is set after it
+  attempt(() => {
+    node.resize(box.width, box.height);
+    node.layoutSizingHorizontal = spec.width;
+    node.layoutSizingVertical = spec.height;
+  });
+}
+
+/** Whether the layers are one auto-layout root covering the whole `size`, which `buildAsRoot` can build into a node. */
+export function isLayoutRoot(layers: readonly Layer[], size: { width: number; height: number }) {
+  const [root] = layers;
+  return (
+    layers.length === 1 &&
+    !!root.layout &&
+    Math.abs(num(root.x) ?? 0) < 1 &&
+    Math.abs(num(root.y) ?? 0) < 1 &&
+    Math.abs((num(root.width) ?? 0) - size.width) < 1 &&
+    Math.abs((num(root.height) ?? 0) - size.height) < 1
+  );
+}
+
+/**
+ * Builds a layout root's paints, children and auto layout into `node` itself rather than a frame inside it, so a
+ * component is the flex container: its instances hug their text and resize like the element. Keeps the node's name.
+ */
+export async function buildAsRoot(node: FrameNode | ComponentNode, layer: Layer, build: Build) {
+  const name = node.name;
+  recordSolids(node, copyCommon(node, layer, build), build);
+  recordRadii(node, layer, build);
+  node.name = name;
+  build.created++;
+  for (const child of layer.children ?? []) await buildLayer(child, node, { x: 0, y: 0 }, build);
+  autoLayout(node, layer, { width: node.width, height: node.height }, build);
 }
 
 /** The top-left corner and size of the top-level layers' bounding box. */
