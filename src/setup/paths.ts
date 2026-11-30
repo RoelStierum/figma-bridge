@@ -9,9 +9,14 @@ export interface Platform {
 
 export const currentPlatform = (): Platform => ({ env: process.env, home: homedir(), platform: process.platform });
 
-/** Where figma-bridge keeps its token and the unpacked plugin. */
+/** Where figma-bridge keeps its pairing token. */
 export function configDir({ env, home }: Platform = currentPlatform()): string {
   return env.APPDATA ? join(env.APPDATA, "figma-bridge") : join(home, ".config", "figma-bridge");
+}
+
+/** Where setup unpacks the Figma plugin: a visible folder, because Figma's file dialog won't show AppData. */
+export function pluginDir({ home }: Platform = currentPlatform()): string {
+  return join(home, "figma-bridge", "plugin");
 }
 
 /** The per-user folder an app keeps its config in: %APPDATA% on Windows, Application Support on macOS. */

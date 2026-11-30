@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mergeServer } from "./merge.js";
-import { configDir, jsonClients, SERVER_NAME, type ClientId } from "./paths.js";
+import { jsonClients, pluginDir, SERVER_NAME, type ClientId } from "./paths.js";
 
 type Target = ClientId | "claude-code";
 const TARGETS: Target[] = ["claude-code", "claude-desktop", "cursor", "vscode"];
@@ -29,7 +29,7 @@ const run = (cmd: string, args: string[]) =>
 /** Copies the bundled plugin to a folder that survives npx cache clean-ups; a re-run updates it. */
 function installPlugin(dryRun: boolean): string | undefined {
   const source = join(dirname(fileURLToPath(import.meta.url)), "..", "plugin");
-  const target = join(configDir(), "plugin");
+  const target = pluginDir();
   if (!PLUGIN_FILES.every((f) => existsSync(join(source, f)))) return undefined;
   if (!dryRun) {
     mkdirSync(target, { recursive: true });
@@ -66,6 +66,18 @@ function registerJsonClient(id: ClientId, dryRun: boolean): string {
   if (text !== undefined) writeFileSync(client.file + ".bak", text);
   writeFileSync(client.file, result.text);
   return `${result.status} in ${client.file}`;
+}
+
+/** Shows the manifest in Explorer/Finder, so the user can pick it in Figma's import dialog. */
+function revealFile(file: string): boolean {
+  const [cmd, args]: [string, string[]] =
+    process.platform === "win32"
+      ? ["explorer", [`/select,${file}`]]
+      : process.platform === "darwin"
+        ? ["open", ["-R", file]]
+        : ["xdg-open", [dirname(file)]];
+  // explorer exits with 1 even when it opened the folder, so only a failed spawn counts
+  return !spawnSync(cmd, args).error;
 }
 
 function copyToClipboard(text: string): boolean {
@@ -108,12 +120,15 @@ export async function runSetup(argv: string[]): Promise<number> {
     return 1;
   }
   const copied = !dryRun && copyToClipboard(manifest);
+  const shown = !dryRun && revealFile(manifest);
   console.log(`\n  Figma plugin   ${dryRun ? "would unpack to" : "unpacked to"} ${manifest}`);
   console.log(
     [
       "",
       "Last step in Figma desktop:",
-      `  Plugins → Development → Import plugin from manifest… and paste the path${copied ? " (copied)" : ""}.`,
+      `  Plugins → Development → Import plugin from manifest… and pick manifest.json` +
+        (shown ? " (the folder is open)" : copied ? " (path copied)" : "") +
+        ".",
       "Then run the plugin; when your AI asks, give it the code the plugin shows.",
       "Restart your AI tool if it was open, so it picks up the new server.",
     ].join("\n"),

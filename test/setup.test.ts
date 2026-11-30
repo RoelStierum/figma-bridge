@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { mergeServer } from "../src/setup/merge.js";
-import { configDir, jsonClients, type Platform } from "../src/setup/paths.js";
+import { configDir, jsonClients, pluginDir, type Platform } from "../src/setup/paths.js";
 
 const entry = { command: "npx", args: ["-y", "figma-bridge-mcp"] };
 
@@ -57,6 +57,12 @@ describe("paths", () => {
   it("puts figma-bridge's own files in APPDATA or ~/.config", () => {
     expect(configDir(win)).toBe(join(win.env.APPDATA!, "figma-bridge"));
     expect(configDir(linux)).toBe(join("/home/u", ".config", "figma-bridge"));
+  });
+
+  it("unpacks the plugin in a visible folder in the home directory, never under AppData", () => {
+    expect(pluginDir(win)).toBe(join("C:\\Users\\u", "figma-bridge", "plugin"));
+    expect(pluginDir(win)).not.toMatch(/AppData/);
+    expect(pluginDir(mac)).toBe(join("/Users/u", "figma-bridge", "plugin"));
   });
 
   it("finds each client's config per platform", () => {
