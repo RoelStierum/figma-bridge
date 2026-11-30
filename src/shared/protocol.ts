@@ -16,6 +16,7 @@ export const ErrorCode = z.enum([
   "NODE_NOT_FOUND",
   "FIGMA_ERROR",
   "PAIRING_FAILED",
+  "PLAN_LIMIT",
   "EVAL_DISABLED",
   "UNKNOWN_OPERATION",
 ]);
