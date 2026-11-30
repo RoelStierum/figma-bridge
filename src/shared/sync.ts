@@ -176,7 +176,36 @@ export function tokenIndex<T extends string | number>(
     const key = tupleKey(token.values);
     if (!index.has(key)) index.set(key, token.name);
   }
-  return (tuple) => (tuple ? index.get(tupleKey(tuple)) : undefined);
+  return (tuple) => {
+    if (!tuple) return undefined;
+    return (
+      index.get(tupleKey(tuple)) ??
+      (typeof tuple[0] === "string" ? nearColor(tokens, tuple as unknown as string[]) : undefined)
+    );
+  };
+}
+
+const channels = (hex: string) => {
+  const h = normalizeHex(hex)?.slice(1);
+  if (!h) return undefined;
+  const byte = (i: number) => Number.parseInt(h.slice(i, i + 2), 16);
+  return { rgb: [byte(0), byte(2), byte(4)], alpha: h.length === 8 ? byte(6) : 255 };
+};
+
+/**
+ * A token used at a uniform opacity (`bg-overlay/40`) or mixed by the browser (`color-mix` rounds a channel by
+ * one): its paint matches when every theme's color is within one step per channel and the alpha is the same in
+ * every theme. The bound paint keeps its own opacity.
+ */
+function nearColor(tokens: readonly { name: string; values: readonly (string | number)[] }[], tuple: string[]) {
+  const paint = tuple.map(channels);
+  if (paint.some((c) => !c) || new Set(paint.map((c) => c!.alpha)).size !== 1) return undefined;
+  return tokens.find((token) =>
+    token.values.every((value, i) => {
+      const c = typeof value === "string" ? channels(value) : undefined;
+      return c?.alpha === 255 && c.rgb.every((v, k) => Math.abs(v - paint[i]!.rgb[k]) <= 1);
+    }),
+  )?.name;
 }
 
 export interface Box {

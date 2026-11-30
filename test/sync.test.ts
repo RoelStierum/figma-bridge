@@ -105,6 +105,14 @@ describe("fromExport", () => {
     expect(withSpacing.radii).toEqual([{ name: "radius-chip", values: [2, 4] }]);
   });
 
+  it("matches a token used at a uniform opacity or rounded by color-mix, but not a different color", () => {
+    const match = tokenIndex<string>([{ name: "color-overlay", values: ["#18181B", "#000000", "#1A2A3A"] }]);
+    expect(match(["#19191B66", "#00000066", "#192A3966"])).toBe("color-overlay");
+    expect(match(["#18181B", "#000000", "#1A2A3A"])).toBe("color-overlay");
+    expect(match(["#19191B66", "#00000040", "#192A3966"])).toBeUndefined();
+    expect(match(["#1C1C1F", "#000000", "#1A2A3A"])).toBeUndefined();
+  });
+
   it("matches radius tuples like color tuples", () => {
     const match = tokenIndex<number>([
       { name: "radius-chip", values: [2, 4] },
