@@ -10,6 +10,14 @@ import {
   type ImageAsset,
   type Variant,
 } from "./format.js";
+
+// html-to-figma deletes every layer's DOM `ref` before returning; the capture needs it to read each element's own
+// opacity and strips it afterwards. Fails loudly if a new html-to-figma version changes that code.
+const REMOVE_REFS = "e=>{delete e.ref}";
+if (htmlToFigmaScript.split(REMOVE_REFS).length !== 2) {
+  throw new Error("html-to-figma changed: could not find where it removes layer refs");
+}
+const htmlToFigmaWithRefs = htmlToFigmaScript.replace(REMOVE_REFS, "e=>{}");
 import { imageUrls, linkImages } from "./images.js";
 import { DEFAULT_CAP, otherValue, planMatrix, variantProps, type ArgType, type ArgValue } from "./matrix.js";
 import { installHelpers, type Capture } from "./page.js";
@@ -107,7 +115,7 @@ async function launch(channel?: string): Promise<Browser> {
 /** The helpers run as init scripts, so they watch the story from its first render (play functions included). */
 async function preparePage(page: Page) {
   // init scripts run inside a function, so the bundle's top-level `var htmlToFigma` would stay local
-  await page.addInitScript({ content: `${htmlToFigmaScript};window.htmlToFigma = htmlToFigma;` });
+  await page.addInitScript({ content: `${htmlToFigmaWithRefs};window.htmlToFigma = htmlToFigma;` });
   await page.addInitScript(installHelpers);
 }
 

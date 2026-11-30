@@ -226,6 +226,34 @@ export function installHelpers() {
     }
   };
 
+  /**
+   * html-to-figma bakes no CSS opacity into its layers, so a tint at opacity-75 or a backdrop at 40% came out solid.
+   * Each layer still holds its element as `ref`; the outermost layer of an element (its frame, before the background
+   * rectangle that shares the ref) gets the opacity, and Figma applies it to the children like CSS does.
+   */
+  const applyOpacities = (layers: any[], parent?: Node, done = new Set<Element>()) => {
+    // html-to-figma appends <img> layers after their siblings, so a tint over a photo ended up underneath it.
+    // Siblings follow the DOM, which is the browser's paint order; a frame's own background rectangle goes first.
+    layers.sort((a, b) => {
+      const ea = a.ref;
+      const eb = b.ref;
+      if (!(ea instanceof Node) || !(eb instanceof Node) || ea === eb) return 0;
+      if (ea === parent) return -1;
+      if (eb === parent) return 1;
+      return ea.compareDocumentPosition(eb) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+    });
+    for (const layer of layers) {
+      const el = layer.ref;
+      delete layer.ref;
+      if (el instanceof Element && !done.has(el)) {
+        done.add(el);
+        const opacity = Number(getComputedStyle(el).opacity);
+        if (opacity > 0 && opacity < 1) layer.opacity = (layer.opacity ?? 1) * opacity;
+      }
+      if (layer.children) applyOpacities(layer.children, el instanceof Node ? el : parent, done);
+    }
+  };
+
   const effectiveOpacity = (el: Element | null) => {
     let opacity = 1;
     for (; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
@@ -434,6 +462,7 @@ export function installHelpers() {
       }
       if (!layers.length) return { kind: "empty" };
       applyTextStyles(layers, styles);
+      applyOpacities(layers);
       // An overlay (a portal, or a fixed dialog inside the root) reaches outside the top-level boxes: bound it by
       // every descendant, clipped to the viewport its backdrop covers. Anything else keeps its own box.
       const overlay = portals.length > 0 || openDialog() !== undefined;

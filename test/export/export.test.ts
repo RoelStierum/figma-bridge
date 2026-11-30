@@ -155,7 +155,7 @@ describe("exportStorybook (fixture Storybook in Chromium)", () => {
     const controls = flat(byTitle["Forms/Controls"].variants[0].layers);
     const boxes = controls.filter((l) => l.type === "RECTANGLE" && l.width === 16 && l.strokes?.length);
     expect(boxes).toHaveLength(3); // checked and unchecked checkbox, radio; the sr-only checkbox is skipped
-    expect(boxes[0].topLeftRadius).toBe(2);
+    expect(boxes.filter((b) => b.topLeftRadius === 2)).toHaveLength(2); // both checkboxes; layers follow DOM order
     expect(controls.some((l) => l.type === "SVG")).toBe(true); // the check mark
     expect(controls.filter((l) => l.type === "RECTANGLE" && l.topLeftRadius === 8)).toHaveLength(2); // radio, thumb
     const fieldTexts = texts(byTitle["Forms/Controls"].variants[0].layers);
