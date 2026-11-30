@@ -54,7 +54,7 @@ export function toEffects(effects: EffectInput[]): Effect[] {
 
 type RadiusInput = OpInput<"set_corner_radius">["radius"];
 
-function applyRadius(node: SceneNode, radius: RadiusInput) {
+export function applyRadius(node: SceneNode, radius: RadiusInput) {
   if (!("cornerRadius" in node)) throw new BridgeError("INVALID_INPUT", `${node.type} has no corner radius`);
   const target = node as SceneNode & RectangleCornerMixin & CornerMixin;
   if (typeof radius === "number") target.cornerRadius = radius;
@@ -75,7 +75,7 @@ const ALIGN = {
 } as const;
 const SIZING = { fixed: "FIXED", hug: "HUG", fill: "FILL" } as const;
 
-function applyAutoLayout(node: SceneNode, layout: AutoLayout) {
+export function applyAutoLayout(node: SceneNode, layout: AutoLayout) {
   if (!("layoutMode" in node)) throw new BridgeError("INVALID_INPUT", `${node.type} cannot have auto layout`);
   node.layoutMode =
     layout.direction === "horizontal" ? "HORIZONTAL" : layout.direction === "vertical" ? "VERTICAL" : "NONE";
@@ -137,7 +137,7 @@ interface Placement {
 }
 
 /** Appends to the parent (default: current page); on a page, missing x/y centre the node in the viewport. */
-async function place<T extends SceneNode>(node: T, input: Placement): Promise<T> {
+export async function place<T extends SceneNode>(node: T, input: Placement): Promise<T> {
   const parent = input.parent ? await requireContainer(input.parent) : figma.currentPage;
   parent.appendChild(node);
   if (input.name) node.name = input.name;
@@ -152,7 +152,7 @@ async function place<T extends SceneNode>(node: T, input: Placement): Promise<T>
   return node;
 }
 
-type ShapeInput = Placement & {
+export type ShapeInput = Placement & {
   width: number;
   height: number;
   fills?: PaintInput[];
@@ -160,7 +160,7 @@ type ShapeInput = Placement & {
   strokeWeight?: number;
 };
 
-function applyShape(node: SceneNode & GeometryMixin & LayoutMixin, input: ShapeInput) {
+export function applyShape(node: SceneNode & GeometryMixin & LayoutMixin, input: ShapeInput) {
   node.resize(input.width, input.height);
   if (input.fills) node.fills = toPaints(input.fills);
   if (input.strokes) node.strokes = toPaints(input.strokes);

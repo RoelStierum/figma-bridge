@@ -1,8 +1,10 @@
 import { batchOp, ops, resolveRefs, type BatchResult, type OpName } from "../shared/ops.js";
 import { BridgeError, type RequestFrame, type ResponseFrame } from "../shared/protocol.js";
+import * as components from "./handlers/components.js";
 import { importLayerTree } from "./handlers/layer-tree.js";
 import * as nodes from "./handlers/nodes.js";
 import { exportNodeImage, findNodes, getDocumentInfo, getNode, getSelection } from "./handlers/read.js";
+import * as variables from "./handlers/variables.js";
 import type { CodeToUi, OpContext, UiToCode } from "./messages.js";
 
 const TOKEN_KEY = "figma-bridge:token";
@@ -30,6 +32,16 @@ const handlers: Record<OpName, (input: any, ctx: OpContext) => Promise<unknown>>
   reparent: nodes.reparent,
   delete_node: nodes.deleteNode,
   import_layer_tree: importLayerTree,
+  list_local_components: components.listLocalComponents,
+  create_component: components.createComponent,
+  combine_as_variants: components.combineAsVariants,
+  add_component_property: components.addComponentProperty,
+  create_instance: components.createInstance,
+  set_instance_properties: components.setInstanceProperties,
+  list_variables: variables.listVariables,
+  create_variable_collection: variables.createVariableCollection,
+  create_variable: variables.createVariable,
+  bind_variable: variables.bindVariable,
 };
 
 const noProgress: OpContext = { progress: () => {} };

@@ -198,6 +198,112 @@ export const ops = {
     input: z.object({ ...Placement, layers: z.array(Layer).min(1) }),
     timeoutMs: 120_000,
   },
+  list_local_components: {
+    description: "Components and component sets in this file, with their variants and component properties.",
+    input: z.object({ scope: z.enum(["page", "document"]).default("page"), name: z.string().optional() }),
+  },
+  create_component: {
+    description:
+      "Create a component from scratch (like create_frame), or turn an existing node into one with fromNode.",
+    input: z
+      .object({
+        ...Placement,
+        fromNode: NodeId.optional().describe("Convert this node into a component instead of creating a new one"),
+        width: Size.optional(),
+        height: Size.optional(),
+        fills: z.array(Paint).optional(),
+        strokes: z.array(Paint).optional(),
+        strokeWeight: z.number().min(0).optional(),
+        cornerRadius: Radius.optional(),
+        autoLayout: AutoLayout.optional(),
+      })
+      .refine((v) => v.fromNode || (v.width && v.height), "give fromNode, or width and height"),
+  },
+  combine_as_variants: {
+    description: 'Combine components into a component set. variantProps renames each one "Prop=Value, ...".',
+    input: z
+      .object({
+        ids: z.array(NodeId).min(1).describe("Component ids"),
+        variantProps: z
+          .array(z.record(z.string(), z.union([z.string(), z.boolean()])))
+          .optional()
+          .describe("One props object per id, same order, e.g. {State: 'Open', Size: 'L'}"),
+        parent: Placement.parent,
+        name: z.string().optional(),
+      })
+      .refine((v) => !v.variantProps || v.variantProps.length === v.ids.length, "variantProps needs one entry per id"),
+  },
+  add_component_property: {
+    description:
+      "Add a BOOLEAN, TEXT, INSTANCE_SWAP or VARIANT property to a component or set; optionally bind it to a child layer.",
+    input: z.object({
+      id: NodeId.describe("Component or component set (VARIANT only on sets)"),
+      name: z.string().min(1),
+      type: z.enum(["BOOLEAN", "TEXT", "INSTANCE_SWAP", "VARIANT"]),
+      defaultValue: z.union([z.string(), z.boolean()]).describe("INSTANCE_SWAP: a component id"),
+      bindTo: NodeId.optional().describe(
+        "Child layer: BOOLEAN drives visible, TEXT its text, INSTANCE_SWAP the instance",
+      ),
+    }),
+  },
+  create_instance: {
+    description: "Place an instance of a component, or of the variant of a component set matching `variant`.",
+    input: z.object({
+      ...Placement,
+      componentId: NodeId,
+      variant: z.record(z.string(), z.string()).optional().describe("For a component set, e.g. {State: 'Open'}"),
+    }),
+  },
+  set_instance_properties: {
+    description: "Set an instance's component properties by plain name (Label) or full key (Label#12:0).",
+    input: z.object({ id: NodeId, properties: z.record(z.string(), z.union([z.string(), z.boolean()])) }),
+  },
+  list_variables: {
+    description: "Local variable collections with their modes, variables and values per mode (colors as hex).",
+    input: z.object({ collection: z.string().optional().describe("Only collections whose name contains this") }),
+  },
+  create_variable_collection: {
+    description: "Create a variable collection with named modes (the free Starter plan allows only one mode).",
+    input: z.object({ name: z.string().min(1), modes: z.array(z.string().min(1)).min(1).default(["Default"]) }),
+  },
+  create_variable: {
+    description: "Create a variable with a value per mode name. Colors as hex.",
+    input: z.object({
+      collectionId: NodeId,
+      name: z.string().min(1).describe("Slashes group variables, e.g. color/surface"),
+      type: z.enum(["COLOR", "FLOAT", "STRING", "BOOLEAN"]),
+      values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).describe("Mode name -> value"),
+    }),
+  },
+  bind_variable: {
+    description:
+      "Bind a variable to a node's fill/stroke color or to a number field such as cornerRadius or itemSpacing.",
+    input: z.object({
+      id: NodeId,
+      variableId: NodeId,
+      field: z.enum([
+        "fills",
+        "strokes",
+        "width",
+        "height",
+        "opacity",
+        "cornerRadius",
+        "topLeftRadius",
+        "topRightRadius",
+        "bottomLeftRadius",
+        "bottomRightRadius",
+        "itemSpacing",
+        "paddingTop",
+        "paddingRight",
+        "paddingBottom",
+        "paddingLeft",
+        "strokeWeight",
+        "visible",
+        "characters",
+      ]),
+      index: z.number().int().min(0).default(0).describe("Which fill/stroke, for fills and strokes"),
+    }),
+  },
 } as const;
 
 export type OpName = keyof typeof ops;
@@ -228,16 +334,21 @@ export const batchOp = {
 };
 export type BatchInput = z.infer<typeof batchOp.input>;
 
-/** Replaces `@name` in the `id` and `parent` fields with the node id an earlier batch op produced. */
+/** Fields that hold an id; only these are scanned for `@name`, so text like "@user" stays text. */
+const REF_FIELDS = ["id", "parent", "fromNode", "bindTo", "componentId", "collectionId", "variableId"];
+const REF_LIST_FIELDS = ["ids"];
+
+/** Replaces `@name` in id fields with the id an earlier batch op produced. */
 export function resolveRefs(args: Record<string, unknown>, refs: Map<string, string>): Record<string, unknown> {
-  const out = { ...args };
-  for (const key of ["id", "parent"]) {
-    const value = out[key];
-    if (typeof value !== "string" || !value.startsWith("@")) continue;
+  const resolve = (value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith("@")) return value;
     const id = refs.get(value.slice(1));
     if (!id) throw new Error(`unknown ref ${value}; name it with "ref" on an earlier operation`);
-    out[key] = id;
-  }
+    return id;
+  };
+  const out = { ...args };
+  for (const key of REF_FIELDS) if (key in out) out[key] = resolve(out[key]);
+  for (const key of REF_LIST_FIELDS) if (Array.isArray(out[key])) out[key] = (out[key] as unknown[]).map(resolve);
   return out;
 }
 
