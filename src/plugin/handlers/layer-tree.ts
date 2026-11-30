@@ -37,23 +37,34 @@ function firstFamily(css: unknown) {
 interface Build {
   created: number;
   fallbacks: Set<string>;
+  skipped: number;
 }
 
-function copyCommon(node: SceneNode, layer: Layer) {
+function copyCommon(node: SceneNode, layer: Layer, build: Build) {
+  // html-to-figma output is not validated by Figma until assignment; one bad paint must not stop the import
+  const attempt = (assign: () => void) => {
+    try {
+      assign();
+    } catch {
+      build.skipped++;
+    }
+  };
   if (typeof layer.name === "string") node.name = layer.name;
   const opacity = num(layer.opacity);
   if (opacity !== undefined && "opacity" in node) node.opacity = opacity;
   if ("fills" in node) {
     const fills = paints(layer.fills);
-    node.fills = fills ?? [];
+    // a new frame starts white and a layer without fills is transparent; text keeps Figma's default black
+    if (fills) attempt(() => (node.fills = fills));
+    else if (node.type !== "TEXT") node.fills = [];
   }
   if ("strokes" in node) {
     const strokes = paints(layer.strokes);
-    if (strokes) node.strokes = strokes;
+    if (strokes) attempt(() => (node.strokes = strokes));
     const weight = num(layer.strokeWeight);
     if (weight !== undefined) node.strokeWeight = weight;
   }
-  if ("effects" in node && Array.isArray(layer.effects)) node.effects = layer.effects as Effect[];
+  if ("effects" in node && Array.isArray(layer.effects)) attempt(() => (node.effects = layer.effects as Effect[]));
   if ("cornerRadius" in node) {
     const target = node as SceneNode & RectangleCornerMixin & CornerMixin;
     const r = num(layer.cornerRadius);
@@ -104,7 +115,7 @@ async function buildLayer(layer: Layer, parent: BaseNode & ChildrenMixin, origin
   } else node = figma.createFrame();
 
   parent.appendChild(node);
-  copyCommon(node, layer);
+  copyCommon(node, layer, build);
   const x = num(layer.x) ?? origin.x;
   const y = num(layer.y) ?? origin.y;
   node.x = x - origin.x;
@@ -142,7 +153,7 @@ export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: 
     if (input.y !== undefined) wrapper.y = input.y;
   }
 
-  const build: Build = { created: 1, fallbacks: new Set() };
+  const build: Build = { created: 1, fallbacks: new Set(), skipped: 0 };
   try {
     for (const [i, layer] of input.layers.entries()) {
       await buildLayer(layer, wrapper, origin, build);
@@ -156,5 +167,10 @@ export async function importLayerTree(input: OpInput<"import_layer_tree">, ctx: 
           `import stopped after ${build.created} nodes: ${err instanceof Error ? err.message : err}`,
         );
   }
-  return { root: summarize(wrapper), created: build.created, fontFallbacks: [...build.fallbacks] };
+  return {
+    root: summarize(wrapper),
+    created: build.created,
+    fontFallbacks: [...build.fallbacks],
+    skippedStyles: build.skipped,
+  };
 }
