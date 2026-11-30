@@ -194,6 +194,14 @@ export const ops = {
     description: "Delete a node.",
     input: z.object({ id: NodeId }),
   },
+  create_page: {
+    description: "Create a page (or reuse one with that name) and make it the current page.",
+    input: z.object({ name: z.string().min(1) }),
+  },
+  set_text: {
+    description: "Change a text layer's text, also inside an instance (as an override). Keeps its font and style.",
+    input: z.object({ id: NodeId, text: z.string() }),
+  },
   import_layer_tree: {
     description: "Build nodes from @builder.io/html-to-figma output, wrapped in one frame.",
     input: z.object({

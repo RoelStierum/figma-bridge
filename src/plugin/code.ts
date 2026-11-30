@@ -34,6 +34,8 @@ const handlers: Record<OpName, (input: any, ctx: OpContext) => Promise<unknown>>
   rename: nodes.rename,
   reparent: nodes.reparent,
   delete_node: nodes.deleteNode,
+  create_page: nodes.createPage,
+  set_text: nodes.setText,
   import_layer_tree: importLayerTree,
   list_local_components: components.listLocalComponents,
   create_component: components.createComponent,
