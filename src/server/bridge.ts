@@ -1,12 +1,12 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   BridgeError,
   ChunkAssembler,
+  CLOSE_PAIRING_EXPIRED,
   CLOSE_PROTOCOL,
   CLOSE_REPLACED,
-  CLOSE_UNAUTHORIZED,
   DEFAULT_PORT,
   DEFAULT_TIMEOUT_MS,
   encodeFrame,
@@ -16,6 +16,7 @@ import {
   ProgressFrame,
   PROTOCOL_VERSION,
   ResponseFrame,
+  type ServerFrame,
 } from "../shared/protocol.js";
 import { log as defaultLog, type Logger } from "./log.js";
 
@@ -25,6 +26,7 @@ export interface BridgeOptions {
   host?: string;
   timeoutMs?: number;
   helloTimeoutMs?: number;
+  pairingTimeoutMs?: number;
   maxFrameChars?: number;
   logger?: Logger;
 }
@@ -50,15 +52,33 @@ interface Client {
 
 export type BridgeState = "listening" | "port-in-use";
 
+const MAX_WAITING = 8;
+
 function digest(value: string) {
   return createHash("sha256").update(value).digest();
 }
 
-/** WebSocket server the Figma plugin connects to. One authenticated plugin at a time. */
+function send(socket: WebSocket, frame: ServerFrame) {
+  socket.send(JSON.stringify(frame));
+}
+
+/** Digits only, so "1234-5678", "1234 5678" and "12345678" all match. */
+export function normalizeCode(code: string) {
+  return code.replace(/\D/g, "");
+}
+
+/**
+ * WebSocket server the Figma plugin connects to. One authenticated plugin at a time.
+ *
+ * A plugin without a valid token gets a server-generated pairing code to show; the user reads it out to
+ * the agent, which calls `pair`. The code comes from the server so a website that opens many localhost
+ * connections cannot pick codes and hit the one the user types.
+ */
 export class Bridge {
   private wss?: WebSocketServer;
   private client?: Client;
   private pending = new Map<string, Pending>();
+  private waiting = new Map<string, Client & { timer: NodeJS.Timeout }>();
   private readonly tokenDigest: Buffer;
   private readonly log: Logger;
   private readonly opts: BridgeOptions;
@@ -104,18 +124,30 @@ export class Bridge {
       connected: Boolean(this.client),
       fileName: this.client?.fileName,
       editorType: this.client?.editorType,
+      waitingForPairing: this.waiting.size,
     };
+  }
+
+  /** Pairs the plugin window showing `code`, hands it the token and makes it the active connection. */
+  pair(code: string): { fileName: string } {
+    const key = normalizeCode(code);
+    const candidate = this.waiting.get(key);
+    if (!candidate) {
+      throw new BridgeError(
+        "PAIRING_FAILED",
+        "no plugin is showing that code; check the code in the figma-bridge plugin window",
+      );
+    }
+    this.waiting.delete(key);
+    clearTimeout(candidate.timer);
+    send(candidate.socket, { type: "paired", token: this.opts.token });
+    this.attach(candidate);
+    return { fileName: candidate.fileName };
   }
 
   async request<T = unknown>(type: string, payload: unknown, opts: RequestOptions = {}): Promise<T> {
     const client = this.client;
-    if (!client) {
-      const why =
-        this.state === "port-in-use"
-          ? "bridge owned by another process (port in use); use the session that started first"
-          : "no Figma plugin connected; open the figma-bridge plugin in Figma";
-      throw new BridgeError("NOT_CONNECTED", why);
-    }
+    if (!client) throw new BridgeError("NOT_CONNECTED", this.notConnectedReason());
     const id = randomUUID();
     const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     return new Promise<T>((resolve, reject) => {
@@ -134,12 +166,23 @@ export class Bridge {
   async close() {
     this.rejectAll("bridge closed");
     this.client?.socket.close();
+    for (const w of this.waiting.values()) w.socket.close();
     await new Promise<void>((resolve) => (this.wss ? this.wss.close(() => resolve()) : resolve()));
     this.state = "stopped";
   }
 
+  private notConnectedReason() {
+    if (this.state === "port-in-use") {
+      return "bridge owned by another process (port in use); use the session that started first";
+    }
+    if (this.waiting.size) {
+      return "the plugin is waiting to be paired; ask the user for the code it shows and call pair_plugin";
+    }
+    return "no Figma plugin connected; ask the user to run the figma-bridge plugin in Figma";
+  }
+
   private onConnection(socket: WebSocket) {
-    let authed = false;
+    let greeted = false;
     const helloTimer = setTimeout(
       () => socket.close(CLOSE_PROTOCOL, "hello expected"),
       this.opts.helloTimeoutMs ?? 5000,
@@ -156,27 +199,30 @@ export class Bridge {
       }
       if (message === undefined) return;
 
-      if (!authed) {
+      if (!greeted) {
         const hello = HelloFrame.safeParse(message);
         if (!hello.success) {
           socket.close(CLOSE_PROTOCOL, "hello expected");
           return;
         }
+        greeted = true;
         clearTimeout(helloTimer);
-        if (!timingSafeEqual(digest(hello.data.token), this.tokenDigest)) {
-          this.log.warn("rejected plugin connection: wrong token");
-          socket.close(CLOSE_UNAUTHORIZED, "wrong token");
-          return;
-        }
-        authed = true;
-        this.attach({ socket, fileName: hello.data.fileName, editorType: hello.data.editorType, assembler });
+        const client = { socket, fileName: hello.data.fileName, editorType: hello.data.editorType, assembler };
+        if (hello.data.token && timingSafeEqual(digest(hello.data.token), this.tokenDigest)) this.attach(client);
+        else this.awaitPairing(client);
         return;
       }
-      this.onMessage(message);
+      if (this.client?.socket === socket) this.onMessage(message);
     });
 
     socket.on("close", () => {
       clearTimeout(helloTimer);
+      for (const [code, w] of this.waiting) {
+        if (w.socket === socket) {
+          clearTimeout(w.timer);
+          this.waiting.delete(code);
+        }
+      }
       if (this.client?.socket === socket) {
         this.client = undefined;
         this.rejectAll("plugin disconnected");
@@ -186,6 +232,23 @@ export class Bridge {
     socket.on("error", (err) => this.log.warn(`socket error: ${err.message}`));
   }
 
+  private awaitPairing(client: Client) {
+    if (this.waiting.size >= MAX_WAITING) {
+      const [oldest] = this.waiting.values();
+      oldest.socket.close(CLOSE_PAIRING_EXPIRED, "too many plugins waiting to pair");
+    }
+    let code: string;
+    do code = String(randomInt(0, 100_000_000)).padStart(8, "0");
+    while (this.waiting.has(code));
+    const timer = setTimeout(
+      () => client.socket.close(CLOSE_PAIRING_EXPIRED, "pairing code expired"),
+      this.opts.pairingTimeoutMs ?? 10 * 60_000,
+    );
+    this.waiting.set(code, { ...client, timer });
+    send(client.socket, { type: "pair", code: `${code.slice(0, 4)}-${code.slice(4)}` });
+    this.log.info(`plugin in "${client.fileName}" is waiting to be paired`);
+  }
+
   private attach(client: Client) {
     const previous = this.client;
     this.client = client;
@@ -193,7 +256,7 @@ export class Bridge {
       this.rejectAll("plugin connection replaced");
       previous.socket.close(CLOSE_REPLACED, "replaced by a newer plugin window");
     }
-    client.socket.send(JSON.stringify({ type: "welcome", protocol: PROTOCOL_VERSION }));
+    send(client.socket, { type: "welcome", protocol: PROTOCOL_VERSION });
     this.log.info(`plugin connected: ${client.fileName} (${client.editorType})`);
   }
 

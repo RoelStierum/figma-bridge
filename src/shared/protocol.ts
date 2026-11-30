@@ -5,9 +5,9 @@ export const DEFAULT_PORT = 3055;
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const MAX_FRAME_CHARS = 512 * 1024;
 
-export const CLOSE_UNAUTHORIZED = 4401;
-export const CLOSE_REPLACED = 4409;
 export const CLOSE_PROTOCOL = 4400;
+export const CLOSE_PAIRING_EXPIRED = 4408;
+export const CLOSE_REPLACED = 4409;
 
 export const ErrorCode = z.enum([
   "TIMEOUT",
@@ -15,7 +15,7 @@ export const ErrorCode = z.enum([
   "INVALID_INPUT",
   "NODE_NOT_FOUND",
   "FIGMA_ERROR",
-  "UNAUTHORIZED",
+  "PAIRING_FAILED",
   "EVAL_DISABLED",
   "UNKNOWN_OPERATION",
 ]);
@@ -38,15 +38,22 @@ export class BridgeError extends Error {
   }
 }
 
+/** First frame from the plugin. Without a valid token the server answers with a pairing code. */
 export const HelloFrame = z.object({
   type: z.literal("hello"),
-  token: z.string().min(1),
+  token: z.string().optional(),
   fileName: z.string(),
   editorType: z.string(),
 });
 export type HelloFrame = z.infer<typeof HelloFrame>;
 
-export const WelcomeFrame = z.object({ type: z.literal("welcome"), protocol: z.number() });
+/** Server -> plugin. `pair`: show this code to the user; `paired`: store this token; `welcome`: ready. */
+export const ServerFrame = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("pair"), code: z.string() }),
+  z.object({ type: z.literal("paired"), token: z.string() }),
+  z.object({ type: z.literal("welcome"), protocol: z.number() }),
+]);
+export type ServerFrame = z.infer<typeof ServerFrame>;
 
 export const RequestFrame = z.object({
   v: z.literal(PROTOCOL_VERSION),

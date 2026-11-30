@@ -1,20 +1,27 @@
 import {
   ChunkAssembler,
   CLOSE_REPLACED,
-  CLOSE_UNAUTHORIZED,
   DEFAULT_PORT,
   encodeFrame,
   RequestFrame,
+  ServerFrame,
 } from "../shared/protocol.js";
 import type { CodeToUi, UiToCode } from "./messages.js";
 
 const URL = `ws://localhost:${DEFAULT_PORT}`;
 const RECONNECT_MS = 2000;
 
-type State = "connecting" | "connected" | "disconnected" | "unauthorized" | "replaced";
+type State = "connecting" | "connected" | "disconnected" | "pairing" | "replaced";
+
+const LABELS: Record<State, string> = {
+  connecting: "Connecting…",
+  connected: "Connected",
+  disconnected: "Waiting for server",
+  pairing: "Not paired",
+  replaced: "Paused",
+};
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
-const tokenInput = $("token") as HTMLInputElement;
 
 let token = "";
 let fileName = "";
@@ -27,42 +34,37 @@ function toCode(message: UiToCode) {
 }
 
 function setState(state: State, detail = "") {
-  const labels: Record<State, string> = {
-    connecting: "Connecting…",
-    connected: "Connected",
-    disconnected: "Disconnected",
-    unauthorized: "Wrong token",
-    replaced: "Taken over by another plugin window",
-  };
   $("dot").dataset.state = state;
-  $("status").textContent = labels[state];
+  $("status").textContent = LABELS[state];
   $("detail").textContent = detail;
-}
-
-function scheduleReconnect() {
-  window.clearTimeout(reconnectTimer);
-  reconnectTimer = window.setTimeout(connect, RECONNECT_MS);
+  $("pairing").hidden = state !== "pairing";
+  $("reconnect").hidden = state !== "replaced";
 }
 
 function connect() {
   window.clearTimeout(reconnectTimer);
-  if (!token) {
-    setState("disconnected", "Paste the token printed by the MCP server (npm run token).");
-    return;
-  }
   socket?.close();
   const ws = new WebSocket(URL);
   socket = ws;
   const assembler = new ChunkAssembler();
   setState("connecting");
 
-  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", token, fileName, editorType }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", token: token || undefined, fileName, editorType }));
 
   ws.onmessage = (event) => {
-    const message = assembler.accept(String(event.data)) as { type?: string } | undefined;
+    const message = assembler.accept(String(event.data));
     if (message === undefined) return;
-    if (message.type === "welcome") {
-      setState("connected");
+    const server = ServerFrame.safeParse(message);
+    if (server.success) {
+      const frame = server.data;
+      if (frame.type === "pair") {
+        $("code").textContent = frame.code;
+        $("phrase").textContent = `pair Figma with code ${frame.code}`;
+        setState("pairing", "");
+      } else if (frame.type === "paired") {
+        token = frame.token;
+        toCode({ kind: "token:set", token });
+      } else setState("connected");
       return;
     }
     const request = RequestFrame.safeParse(message);
@@ -72,12 +74,12 @@ function connect() {
   ws.onclose = (event) => {
     if (socket !== ws) return;
     socket = undefined;
-    if (event.code === CLOSE_UNAUTHORIZED) setState("unauthorized", "Check the token and press Connect.");
-    else if (event.code === CLOSE_REPLACED) setState("replaced", "Press Connect to take it back.");
-    else {
-      setState("disconnected", "Is the MCP server running? Retrying…");
-      scheduleReconnect();
+    if (event.code === CLOSE_REPLACED) {
+      setState("replaced", "Another plugin window took over the connection.");
+      return;
     }
+    setState("disconnected", "Open your AI tool: the figma-bridge server starts with it.");
+    reconnectTimer = window.setTimeout(connect, RECONNECT_MS);
   };
 }
 
@@ -87,7 +89,6 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
   switch (message.kind) {
     case "token":
       token = message.token;
-      tokenInput.value = token;
       connect();
       break;
     case "file":
@@ -102,10 +103,5 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
   }
 };
 
-$("save").onclick = () => {
-  token = tokenInput.value.trim();
-  toCode({ kind: "token:set", token });
-  connect();
-};
-
+$("reconnect").onclick = connect;
 toCode({ kind: "token:get" });

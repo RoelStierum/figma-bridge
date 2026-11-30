@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Bridge } from "../src/server/bridge.js";
 import { silentLog } from "../src/server/log.js";
-import { BridgeError, CLOSE_PROTOCOL, CLOSE_REPLACED, CLOSE_UNAUTHORIZED } from "../src/shared/protocol.js";
+import { BridgeError, CLOSE_PAIRING_EXPIRED, CLOSE_PROTOCOL, CLOSE_REPLACED } from "../src/shared/protocol.js";
 import { MockPlugin } from "./mock-plugin.js";
 
 const TOKEN = "test-token";
@@ -34,14 +34,54 @@ afterEach(async () => {
 });
 
 describe("pairing", () => {
-  it("accepts the right token and reports the file", async () => {
-    expect(await plugin().pair(TOKEN, "Design system")).toBe("welcome");
+  it("accepts the stored token and reports the file", async () => {
+    expect(await plugin().hello(TOKEN, "Design system")).toEqual({ type: "welcome", protocol: 1 });
     expect(bridge.status()).toMatchObject({ connected: true, fileName: "Design system" });
   });
 
-  it("closes connections with a wrong token", async () => {
-    expect(await plugin().pair("wrong")).toBe(CLOSE_UNAUTHORIZED);
+  it.each([
+    ["no token", undefined],
+    ["a stale token", "stale"],
+  ])("pairs a plugin with %s through the code it is shown", async (_, token) => {
+    const p = plugin();
+    const greeting = await p.hello(token, "Design system");
+    expect(greeting).toMatchObject({ type: "pair", code: expect.stringMatching(/^\d{4}-\d{4}$/) });
+    expect(bridge.status()).toMatchObject({ connected: false, waitingForPairing: 1 });
+
+    const { code } = greeting as { code: string };
+    expect(bridge.pair(code.replace("-", " "))).toEqual({ fileName: "Design system" });
+    expect(await p.next("welcome")).toMatchObject({ type: "welcome" });
+    expect(p.token).toBe(TOKEN);
+    expect(bridge.status()).toMatchObject({ connected: true, waitingForPairing: 0 });
+    expect(await bridge.request("get_selection", {})).toEqual({ echo: {} });
+  });
+
+  it("rejects an unknown code and keeps the plugin waiting", async () => {
+    await plugin().hello();
+    expect(() => bridge.pair("0000-0000")).toThrow(BridgeError);
+    expect(bridge.status().waitingForPairing).toBe(1);
+  });
+
+  it("tells the agent to pair while a plugin waits", async () => {
+    await plugin().hello();
+    expect((await rejection(bridge.request("get_selection", {}))).message).toMatch(/pair_plugin/);
+  });
+
+  it("ignores requests from a plugin that is not paired yet", async () => {
+    const p = plugin();
+    await p.hello();
+    p.socket.send(JSON.stringify({ id: "x", ok: true, result: 1 }));
     expect(bridge.status().connected).toBe(false);
+  });
+
+  it("expires a pairing code", async () => {
+    await bridge.close();
+    bridge = new Bridge({ token: TOKEN, port: 0, logger: silentLog, pairingTimeoutMs: 50 });
+    await bridge.start();
+    const p = plugin();
+    await p.hello();
+    expect(await p.waitClosed()).toBe(CLOSE_PAIRING_EXPIRED);
+    expect(bridge.status().waitingForPairing).toBe(0);
   });
 
   it("closes connections that send a request before hello", async () => {
@@ -59,10 +99,10 @@ describe("pairing", () => {
 
   it("lets a new plugin window replace the old one and fails the old window's requests", async () => {
     const first = plugin(() => "ignore");
-    await first.pair(TOKEN);
+    await first.hello(TOKEN);
     const inFlight = rejection(bridge.request("get_selection", {}));
     const second = plugin();
-    await second.pair(TOKEN, "Second");
+    await second.hello(TOKEN, "Second");
     expect(await first.waitClosed()).toBe(CLOSE_REPLACED);
     expect((await inFlight).code).toBe("NOT_CONNECTED");
     expect(bridge.status().fileName).toBe("Second");
@@ -76,12 +116,12 @@ describe("requests", () => {
   });
 
   it("round-trips a request", async () => {
-    await plugin().pair(TOKEN);
+    await plugin().hello(TOKEN);
     expect(await bridge.request("get_selection", { x: 1 })).toEqual({ echo: { x: 1 } });
   });
 
   it("passes plugin errors through as structured errors", async () => {
-    await plugin((f) => ({ id: f.id, ok: false, error: { code: "NODE_NOT_FOUND", message: "no layer 1:2" } })).pair(
+    await plugin((f) => ({ id: f.id, ok: false, error: { code: "NODE_NOT_FOUND", message: "no layer 1:2" } })).hello(
       TOKEN,
     );
     const err = await rejection(bridge.request("export_node_image", { id: "1:2" }));
@@ -90,13 +130,13 @@ describe("requests", () => {
   });
 
   it("times out when the plugin does not answer", async () => {
-    await plugin(() => "ignore").pair(TOKEN);
+    await plugin(() => "ignore").hello(TOKEN);
     expect((await rejection(bridge.request("get_selection", {}, { timeoutMs: 50 }))).code).toBe("TIMEOUT");
   });
 
   it("rejects pending requests when the plugin disconnects", async () => {
     const p = plugin(() => "ignore");
-    await p.pair(TOKEN);
+    await p.hello(TOKEN);
     const inFlight = rejection(bridge.request("get_selection", {}));
     p.socket.close();
     expect((await inFlight).code).toBe("NOT_CONNECTED");
@@ -107,7 +147,7 @@ describe("requests", () => {
       progress(1, 2);
       progress(2, 2);
       return { id: f.id, ok: true, result: "done" };
-    }).pair(TOKEN);
+    }).hello(TOKEN);
     const seen: number[] = [];
     expect(await bridge.request("batch", {}, { onProgress: (p) => seen.push(p.done) })).toBe("done");
     expect(seen).toEqual([1, 2]);
@@ -121,7 +161,7 @@ describe("chunking", () => {
     await bridge.start();
     const big = "p".repeat(10_000);
     const p = plugin((f) => ({ id: f.id, ok: true, result: { size: (f.payload as string).length, back: big } }), 1024);
-    await p.pair(TOKEN);
+    await p.hello(TOKEN);
     expect(await bridge.request("import_layer_tree", big)).toEqual({ size: 10_000, back: big });
   });
 });

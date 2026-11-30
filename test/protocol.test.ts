@@ -37,8 +37,9 @@ describe("encodeFrame / ChunkAssembler", () => {
 });
 
 describe("frame schemas", () => {
-  it("rejects a hello without token", () => {
-    expect(HelloFrame.safeParse({ type: "hello", token: "", fileName: "f", editorType: "figma" }).success).toBe(false);
+  it("accepts a hello without token (it starts pairing) but not without a file", () => {
+    expect(HelloFrame.safeParse({ type: "hello", fileName: "f", editorType: "figma" }).success).toBe(true);
+    expect(HelloFrame.safeParse({ type: "hello", editorType: "figma" }).success).toBe(false);
   });
 
   it("rejects requests from another protocol version", () => {

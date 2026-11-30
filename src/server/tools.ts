@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { z } from "zod";
+import { z } from "zod";
 import { ops, type OpName, type OpResults } from "../shared/ops.js";
 import { BridgeError } from "../shared/protocol.js";
 import type { Bridge } from "./bridge.js";
@@ -8,6 +8,11 @@ import type { Bridge } from "./bridge.js";
 const json = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
 });
+
+const failure = (err: unknown): CallToolResult => {
+  const { code, message } = BridgeError.shape(err);
+  return { isError: true, content: [{ type: "text", text: `${code}: ${message}` }] };
+};
 
 /** Ops whose result is not plain JSON. Everything else is returned as JSON text. */
 const formatters: { [N in OpName]?: (result: OpResults[N]) => CallToolResult } = {
@@ -23,6 +28,22 @@ export function registerTools(server: McpServer, bridge: Bridge) {
     "bridge_status",
     { description: "Show whether the Figma plugin is connected and which file it has open.", inputSchema: {} },
     async () => json(bridge.status()),
+  );
+
+  server.registerTool(
+    "pair_plugin",
+    {
+      description:
+        "Pair the Figma plugin with the code it shows (e.g. 1234-5678). Only needed once per machine; ask the user for the code.",
+      inputSchema: { code: z.string().min(4).describe("The code shown in the figma-bridge plugin window") },
+    },
+    async ({ code }) => {
+      try {
+        return json({ paired: true, ...bridge.pair(code) });
+      } catch (err) {
+        return failure(err);
+      }
+    },
   );
 
   for (const name of Object.keys(ops) as OpName[]) {
@@ -45,8 +66,7 @@ export function registerTools(server: McpServer, bridge: Bridge) {
         const format = formatters[name] as ((r: unknown) => CallToolResult) | undefined;
         return format ? format(result) : json(result);
       } catch (err) {
-        const { code, message } = BridgeError.shape(err);
-        return { isError: true, content: [{ type: "text", text: `${code}: ${message}` }] };
+        return failure(err);
       }
     });
   }

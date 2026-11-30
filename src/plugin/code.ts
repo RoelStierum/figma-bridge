@@ -35,7 +35,7 @@ async function handle(frame: RequestFrame): Promise<ResponseFrame> {
   }
 }
 
-figma.showUI(__html__, { width: 300, height: 196, themeColors: true });
+figma.showUI(__html__, { width: 300, height: 260, themeColors: true });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
 
 figma.ui.onmessage = async (message: UiToCode) => {
