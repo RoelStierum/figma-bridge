@@ -11,9 +11,5 @@
     "devAllowedDomains": ["ws://localhost:3055"],
     "reasoning": "Talks to the local figma-bridge MCP server on this machine only."
   },
-  "menu": [
-    { "name": "Connect AI (runs in the background)", "command": "connect" },
-    { "name": "Show status", "command": "status" }
-  ],
   "relaunchButtons": [{ "command": "connect", "name": "Connect AI" }]
 }

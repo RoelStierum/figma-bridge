@@ -7,7 +7,8 @@ export type UiToCode =
   | { kind: "token:get" }
   | { kind: "token:set"; token: string }
   | { kind: "request"; frame: RequestFrame }
-  | { kind: "state"; state: ConnectionState };
+  | { kind: "state"; state: ConnectionState }
+  | { kind: "toggle" };
 
 /** Passed to every handler; long operations report progress through it. */
 export interface OpContext {
@@ -17,4 +18,5 @@ export interface OpContext {
 export type CodeToUi =
   | { kind: "token"; token: string }
   | { kind: "file"; fileName: string; editorType: string }
+  | { kind: "layout"; compact: boolean }
   | { kind: "frame"; frame: ResponseFrame | ProgressFrame };

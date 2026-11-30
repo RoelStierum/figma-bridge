@@ -107,25 +107,28 @@ async function handle(frame: RequestFrame): Promise<ResponseFrame> {
   }
 }
 
-// The plugin has to keep running for the AI to reach the file, but it needs no window: it runs hidden and only
-// shows itself for pairing or when it cannot reach the server. "Show status" opens it on purpose.
-const showStatus = figma.command === "status";
-let everConnected = false;
-figma.showUI(__html__, { width: 300, height: 260, themeColors: true, visible: showStatus });
+// The plugin must keep running for the AI to reach the file. Without a window Figma pins a "Running … Cancel" bar,
+// so it keeps a one-line strip instead; clicking it unfolds the details, and pairing or a lost server unfolds it.
+const FULL = { width: 300, height: 300 };
+const STRIP = { width: 260, height: 40 };
+let compact = true;
+
+function setCompact(next: boolean) {
+  compact = next;
+  const size = compact ? STRIP : FULL;
+  figma.ui.resize(size.width, size.height);
+  post({ kind: "layout", compact });
+}
+
+figma.showUI(__html__, { ...(compact ? STRIP : FULL), themeColors: true });
 figma.root.setRelaunchData({ connect: "Let your AI tool read and edit this file" });
 post({ kind: "file", fileName: figma.root.name, editorType: figma.editorType });
+post({ kind: "layout", compact });
 
 function onState(state: ConnectionState) {
-  if (state === "pairing") figma.ui.show();
-  else if (state === "connected") {
-    if (!showStatus) figma.ui.hide();
-    if (!everConnected) figma.notify("figma-bridge is connected and runs in the background");
-    everConnected = true;
-  } else if (state === "replaced") {
-    figma.closePlugin("figma-bridge moved to another Figma file");
-  } else if (state === "disconnected" && !everConnected) {
-    figma.ui.show();
-  }
+  if (state === "replaced") figma.closePlugin("figma-bridge moved to another Figma file");
+  else if (state === "connected") setCompact(true);
+  else if (state === "pairing" || state === "disconnected") setCompact(false);
 }
 
 figma.ui.onmessage = async (message: UiToCode) => {
@@ -141,6 +144,9 @@ figma.ui.onmessage = async (message: UiToCode) => {
       break;
     case "state":
       onState(message.state);
+      break;
+    case "toggle":
+      setCompact(!compact);
       break;
   }
 };

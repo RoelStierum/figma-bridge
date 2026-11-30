@@ -13,7 +13,7 @@ const RECONNECT_MS = 2000;
 
 const LABELS: Record<State, string> = {
   connecting: "Connecting…",
-  connected: "Connected",
+  connected: "AI connected",
   disconnected: "Waiting for server",
   pairing: "Not paired",
   replaced: "Paused",
@@ -67,7 +67,10 @@ function connect() {
       return;
     }
     const request = RequestFrame.safeParse(message);
-    if (request.success) toCode({ kind: "request", frame: request.data });
+    if (request.success) {
+      $("last").textContent = `${request.data.type} · ${new Date().toLocaleTimeString()}`;
+      toCode({ kind: "request", frame: request.data });
+    }
   };
 
   ws.onclose = (event) => {
@@ -96,6 +99,9 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
       $("file").textContent = fileName;
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "file", fileName }));
       break;
+    case "layout":
+      document.body.classList.toggle("compact", message.compact);
+      break;
     case "frame":
       if (socket?.readyState === WebSocket.OPEN) for (const part of encodeFrame(message.frame)) socket.send(part);
       break;
@@ -103,4 +109,5 @@ window.onmessage = (event: MessageEvent<{ pluginMessage?: CodeToUi }>) => {
 };
 
 $("reconnect").onclick = connect;
+document.querySelector("header")!.onclick = () => toCode({ kind: "toggle" });
 toCode({ kind: "token:get" });

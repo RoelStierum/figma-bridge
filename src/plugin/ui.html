@@ -54,6 +54,30 @@
         border-bottom: 1px solid var(--border-subtle);
         background: var(--surface-raised);
       }
+      body.compact header {
+        height: 40px;
+        border-bottom: 0;
+      }
+      body.compact main {
+        display: none;
+      }
+      header {
+        cursor: pointer;
+        user-select: none;
+      }
+      .keep {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      body:not(.compact) .keep {
+        display: none;
+      }
+      .hint {
+        margin: 0 0 12px;
+        padding: 8px;
+        border: 1px solid var(--border-subtle);
+        color: var(--text);
+      }
       main {
         padding: 12px;
       }
@@ -146,7 +170,10 @@
   <body>
     <header>
       <span class="label">Figma bridge</span>
-      <span class="status"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span>
+      <span class="status"
+        ><span class="dot" id="dot"></span><span id="status">Connecting…</span
+        ><span class="keep" id="keep">· keep open</span></span
+      >
     </header>
     <main>
       <dl>
@@ -158,8 +185,15 @@
           <dt class="label">Server</dt>
           <dd>localhost:3055</dd>
         </div>
+        <div>
+          <dt class="label">Last action</dt>
+          <dd id="last">–</dd>
+        </div>
       </dl>
       <div class="detail" id="detail"></div>
+      <p class="hint" id="hint">
+        Keep this window open: closing it disconnects your AI. Drag it aside, or click the bar to fold it.
+      </p>
       <section id="pairing" hidden>
         <div class="label">Pairing code</div>
         <div class="code" id="code"></div>

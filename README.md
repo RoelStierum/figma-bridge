@@ -49,7 +49,7 @@ The setup command does three things:
 
 Then, in Figma desktop, go to **Plugins → Development → Import plugin from manifest…** and paste that path.
 
-Run **Plugins → Development → figma-bridge → Connect AI** in the file you want to work on. The first time, a window shows a pairing code: give it to your AI when it asks. After that the plugin connects by itself and runs in the background without a window. Figma only keeps a plugin running while it is started, so start it once per file (**Ctrl+Alt+P** / **⌘⌥P** reruns the last plugin, and the file gets a **Connect AI** button in the right panel). **Show status** opens the window.
+Run **Plugins → Development → figma-bridge** in the file you want to work on. The first time, it shows a pairing code: give it to your AI when it asks. After that it connects by itself and folds into a small "AI connected · keep open" strip; click it for details. Keep it open, because Figma only lets the AI in while the plugin runs. Start it once per file: **Ctrl+Alt+P** / **⌘⌥P** reruns the last plugin, and the file gets a **Connect AI** button in the right panel.
 
 <details>
 <summary>Manual setup</summary>
