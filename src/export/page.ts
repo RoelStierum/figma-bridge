@@ -15,7 +15,7 @@ export interface ThemeInfo {
 
 export type Capture =
   /** `during: "play"`: a dialog the play function opened and closed again, captured while it was open. */
-  | { kind: "layers"; layers: unknown[]; width: number; height: number; during?: "play" }
+  | { kind: "layers"; layers: unknown[]; width: number; height: number; during?: "play"; dialog?: true }
   | { kind: "svg"; svg: string; width: number; height: number }
   | { kind: "empty" };
 
@@ -929,7 +929,13 @@ export function installHelpers() {
         layer.x = (layer.x ?? 0) - minX;
         layer.y = (layer.y ?? 0) - minY;
       }
-      return { kind: "layers", layers, width: Math.round(right - minX), height: Math.round(bottom - minY) };
+      return {
+        kind: "layers",
+        layers,
+        width: Math.round(right - minX),
+        height: Math.round(bottom - minY),
+        ...(panel && { dialog: true as const }),
+      };
     } finally {
       restoreSvgColors();
       hidden.forEach(([el, display]) => (el.style.display = display));

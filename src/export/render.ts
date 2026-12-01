@@ -295,6 +295,7 @@ async function exportComponent(
   }
 
   const themeValues = themes.values.length ? themes.values : [undefined];
+  const dialogs = new Set<Component["variants"][number]>();
   for (const target of targets) {
     try {
       if (target.storyId !== first.id || component.source === "stories") await openStory(page, base, target.storyId);
@@ -325,11 +326,20 @@ async function exportComponent(
       // after the tuples: those line the themes up by paint position, before any image paint is dropped
       if (main.kind === "layers") await embedImages(page, main.layers, assets, report);
       const variant = toVariant(main, target, themed);
-      if (variant) component.variants.push(variant);
+      if (variant) {
+        component.variants.push(variant);
+        if (main.kind === "layers" && main.dialog) dialogs.add(variant);
+      }
       else report.skipped.push({ id: target.storyId, reason: "rendered nothing" });
     } catch (err) {
       report.errors.push({ id: target.storyId, reason: (err as Error).message.split("\n")[0] });
     }
+  }
+  // a closed dialog renders only its trigger button: an empty Modal instance in Figma
+  if (dialogs.size) {
+    for (const v of component.variants.filter((v) => !dialogs.has(v)))
+      report.skipped.push({ id: v.storyId, reason: "dialog closed: only its trigger rendered" });
+    component.variants = component.variants.filter((v) => dialogs.has(v));
   }
   return component;
 }
